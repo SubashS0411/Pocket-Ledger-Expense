@@ -85,9 +85,12 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.remote.FirestoreCloudRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.LedgerRepository
+import com.example.data.local.seed.DefaultCategories
 import com.example.ui.screens.AddEditExpenseScreen
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BusTravelScreen
+import com.example.ui.screens.FoodEntryScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ManageBudgetsDialog
@@ -120,7 +123,9 @@ enum class MainTab(
 private data class ExpenseFormRequest(
     val existingExpense: ExpenseEntity? = null,
     val initialTemplate: ExpenseTemplateEntity? = null,
-    val initialFoodSubcategoryId: String? = null
+    val initialFoodSubcategoryId: String? = null,
+    val initialCategoryId: String? = null,
+    val initialSubcategoryId: String? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -194,7 +199,8 @@ class MainActivity : ComponentActivity() {
                         PocketLedgerApp(
                             viewModel = viewModel,
                             aiViewModel = aiViewModel,
-                            userEmail = user.email ?: user.displayName ?: "Signed in"
+                            userEmail = user.email ?: user.displayName ?: "Signed in",
+                            databaseId = applicationContext.getString(R.string.firestore_database_id)
                         )
                     }
                 }
@@ -207,7 +213,8 @@ class MainActivity : ComponentActivity() {
 private fun PocketLedgerApp(
     viewModel: LedgerViewModel,
     aiViewModel: AiAssistantViewModel,
-    userEmail: String
+    userEmail: String,
+    databaseId: String
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -233,10 +240,15 @@ private fun PocketLedgerApp(
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var formRequest by remember { mutableStateOf<ExpenseFormRequest?>(null) }
     var showAssistantScreen by remember { mutableStateOf(false) }
+    var showBusScreen by remember { mutableStateOf(false) }
+    var foodScreenInitialSubId by remember { mutableStateOf<String?>(null) }
+    var showFoodScreen by remember { mutableStateOf(false) }
 
     var showBudgetsDialog by remember { mutableStateOf(false) }
     var showCategoriesDialog by remember { mutableStateOf(false) }
     var showTemplatesDialog by remember { mutableStateOf(false) }
+    var isSavingExpense by remember { mutableStateOf(false) }
+    var saveFormError by remember { mutableStateOf<String?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -246,7 +258,7 @@ private fun PocketLedgerApp(
             val result = snackbarHostState.showSnackbar(
                 message = event.message,
                 actionLabel = if (undo != null) "Undo" else null,
-                duration = SnackbarDuration.Short
+                duration = if (event.isError) SnackbarDuration.Long else SnackbarDuration.Short
             )
             if (result == SnackbarResult.ActionPerformed && undo != null) {
                 viewModel.restoreDeletedExpense(undo)
@@ -264,6 +276,58 @@ private fun PocketLedgerApp(
             onClearChat = { aiViewModel.clearChat() },
             onBack = { showAssistantScreen = false }
         )
+    } else if (showBusScreen) {
+        BusTravelScreen(
+            categories = categories,
+            templates = templates,
+            externalError = saveFormError,
+            isSaving = isSavingExpense,
+            onSave = { expense, tpl ->
+                isSavingExpense = true
+                saveFormError = null
+                viewModel.saveExpenseWithTemplate(expense, tpl) { savedLocally, errMsg ->
+                    isSavingExpense = false
+                    if (savedLocally) {
+                        saveFormError = null
+                        showBusScreen = false
+                    } else {
+                        saveFormError = errMsg ?: "Could not save bus expense."
+                    }
+                }
+            },
+            onNavigateBack = {
+                saveFormError = null
+                isSavingExpense = false
+                showBusScreen = false
+            }
+        )
+    } else if (showFoodScreen) {
+        FoodEntryScreen(
+            categories = categories,
+            initialSubcategoryId = foodScreenInitialSubId,
+            externalError = saveFormError,
+            isSaving = isSavingExpense,
+            onSave = { expense, tpl ->
+                isSavingExpense = true
+                saveFormError = null
+                viewModel.saveExpenseWithTemplate(expense, tpl) { savedLocally, errMsg ->
+                    isSavingExpense = false
+                    if (savedLocally) {
+                        saveFormError = null
+                        showFoodScreen = false
+                        foodScreenInitialSubId = null
+                    } else {
+                        saveFormError = errMsg ?: "Could not save meal expense."
+                    }
+                }
+            },
+            onNavigateBack = {
+                saveFormError = null
+                isSavingExpense = false
+                showFoodScreen = false
+                foodScreenInitialSubId = null
+            }
+        )
     } else if (activeForm != null) {
         AddEditExpenseScreen(
             categories = categories,
@@ -272,22 +336,39 @@ private fun PocketLedgerApp(
             existingExpense = activeForm.existingExpense,
             initialTemplate = activeForm.initialTemplate,
             initialFoodSubcategoryId = activeForm.initialFoodSubcategoryId,
+            initialCategoryId = activeForm.initialCategoryId,
+            initialSubcategoryId = activeForm.initialSubcategoryId,
             categorizeState = categorizeState,
+            externalError = saveFormError,
+            isSaving = isSavingExpense,
             onSmartCategorize = { note -> aiViewModel.suggestCategoryForExpense(note, categories) },
             onResetCategorize = { aiViewModel.resetCategorizeState() },
             onSave = { entity, isEdit ->
-                viewModel.saveExpense(entity, isEdit)
-                aiViewModel.resetCategorizeState()
-                formRequest = null
+                isSavingExpense = true
+                saveFormError = null
+                viewModel.saveExpense(entity, isEdit) { savedLocally, errMsg ->
+                    isSavingExpense = false
+                    if (savedLocally) {
+                        saveFormError = null
+                        aiViewModel.resetCategorizeState()
+                        formRequest = null
+                    } else {
+                        saveFormError = errMsg ?: "Could not save expense."
+                    }
+                }
             },
             onDelete = activeForm.existingExpense?.let {
                 { expense ->
+                    saveFormError = null
+                    isSavingExpense = false
                     viewModel.deleteExpense(expense)
                     aiViewModel.resetCategorizeState()
                     formRequest = null
                 }
             },
             onBack = {
+                saveFormError = null
+                isSavingExpense = false
                 aiViewModel.resetCategorizeState()
                 formRequest = null
             }
@@ -370,9 +451,17 @@ private fun PocketLedgerApp(
                                 aiViewModel.resetCategorizeState()
                                 formRequest = ExpenseFormRequest()
                             },
-                            onQuickFoodExpense = { subId ->
+                            onAddBusExpense = { showBusScreen = true },
+                            onAddFoodScreen = { subId ->
+                                foodScreenInitialSubId = subId
+                                showFoodScreen = true
+                            },
+                            onAddXeroxExpense = {
                                 aiViewModel.resetCategorizeState()
-                                formRequest = ExpenseFormRequest(initialFoodSubcategoryId = subId)
+                                formRequest = ExpenseFormRequest(
+                                    initialCategoryId = DefaultCategories.EDUCATION,
+                                    initialSubcategoryId = DefaultCategories.XEROX
+                                )
                             },
                             onUseTemplate = { tpl ->
                                 aiViewModel.resetCategorizeState()
@@ -421,6 +510,7 @@ private fun PocketLedgerApp(
                             onInspectJsonRestore = { viewModel.inspectJsonBackup(it) },
                             onNotify = { viewModel.emitMessage(it) },
                             userEmail = userEmail,
+                            databaseId = databaseId,
                             syncState = cloudSyncState,
                             onSyncNow = { viewModel.syncNow(silent = false) },
                             onSignOut = {
@@ -441,10 +531,10 @@ private fun PocketLedgerApp(
             budgets = budgets,
             categories = categories,
             initialMonth = selectedReportMonth,
-            onSaveBudget = { year, month, catId, paise, onDone ->
-                viewModel.saveBudget(year, month, catId, paise, onDone)
+            onSaveBudget = { year, month, catId, paise, onDone, onStatus ->
+                viewModel.saveBudget(year, month, catId, paise, onDone, onStatus)
             },
-            onDeleteBudget = { viewModel.deleteBudget(it) },
+            onDeleteBudget = { id, onStatus -> viewModel.deleteBudget(id, onStatus) },
             onDismiss = { showBudgetsDialog = false }
         )
     }
@@ -452,10 +542,18 @@ private fun PocketLedgerApp(
     if (showCategoriesDialog) {
         ManageCategoriesDialog(
             categories = categories,
-            onAddCategory = { name, icon, cb -> viewModel.addCustomCategory(name, icon, cb) },
-            onRenameCategory = { id, name, cb -> viewModel.renameCategory(id, name, cb) },
-            onToggleArchive = { id, archived -> viewModel.setCategoryArchived(id, archived) },
-            onDeleteOrArchive = { viewModel.deleteOrArchiveCategory(it) },
+            onAddCategory = { name, icon, cb, onStatus ->
+                viewModel.addCustomCategory(name, icon, cb, onStatus)
+            },
+            onRenameCategory = { id, name, cb, onStatus ->
+                viewModel.renameCategory(id, name, cb, onStatus)
+            },
+            onToggleArchive = { id, archived, onStatus ->
+                viewModel.setCategoryArchived(id, archived, onStatus)
+            },
+            onDeleteOrArchive = { id, onStatus ->
+                viewModel.deleteOrArchiveCategory(id, onStatus)
+            },
             onDismiss = { showCategoriesDialog = false }
         )
     }
@@ -464,8 +562,8 @@ private fun PocketLedgerApp(
         ManageTemplatesDialog(
             templates = templates,
             categories = categories,
-            onSaveTemplate = { viewModel.saveTemplate(it) },
-            onDeleteTemplate = { viewModel.deleteTemplate(it) },
+            onSaveTemplate = { tpl, onStatus -> viewModel.saveTemplate(tpl, onStatus) },
+            onDeleteTemplate = { id, onStatus -> viewModel.deleteTemplate(id, onStatus) },
             onDismiss = { showTemplatesDialog = false }
         )
     }
@@ -480,7 +578,7 @@ private fun PocketLedgerApp(
 }
 
 /**
- * Sleek bottom navigation bar featuring a centered royal-indigo circular '+' button
+ * Sleek bottom navigation bar featuring a centered forest-teal circular '+' button
  * flanked symmetrically by Home/History and Reports/Settings.
  */
 @Composable
@@ -496,10 +594,10 @@ private fun CenteredActionBottomBar(
             .then(
                 if (!isDark) {
                     Modifier.shadow(
-                        elevation = 14.dp,
+                        elevation = 12.dp,
                         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                        ambientColor = Color(0x140F172A),
-                        spotColor = Color(0x180F172A)
+                        ambientColor = Color(0x12192923),
+                        spotColor = Color(0x16192923)
                     )
                 } else Modifier
             ),

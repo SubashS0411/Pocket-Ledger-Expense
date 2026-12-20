@@ -37,9 +37,20 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
 
     suspend fun getExpenseById(id: String): ExpenseEntity? = expenseDao.getById(id)
 
-    suspend fun saveExpense(expense: ExpenseEntity) {
+    suspend fun saveExpense(expense: ExpenseEntity): ExpenseEntity {
         ensureDefaultCategoriesSeeded()
-        expenseDao.upsert(expense)
+        val enriched = if (expense.categoryNameSnapshot.isNullOrBlank() || (expense.subcategoryId != null && expense.subcategoryNameSnapshot.isNullOrBlank())) {
+            val cats = categoryDao.getAll().associateBy { it.id }
+            expense.copy(
+                currencyCode = expense.currencyCode.ifBlank { "INR" },
+                categoryNameSnapshot = expense.categoryNameSnapshot?.takeIf { it.isNotBlank() } ?: cats[expense.categoryId]?.name,
+                subcategoryNameSnapshot = expense.subcategoryNameSnapshot?.takeIf { it.isNotBlank() } ?: expense.subcategoryId?.let { cats[it]?.name }
+            )
+        } else {
+            expense.copy(currencyCode = expense.currencyCode.ifBlank { "INR" })
+        }
+        expenseDao.upsert(enriched)
+        return enriched
     }
 
     suspend fun deleteExpense(expense: ExpenseEntity) {
@@ -140,8 +151,9 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
         }
         val now = System.currentTimeMillis()
         val existing = budgetDao.getForMonthAndCategory(year, month, categoryId)
+        val periodId = BudgetEntity.formatPeriodId(year, month)
         val entity = if (existing != null) {
-            existing.copy(budgetAmountPaise = budgetAmountPaise, updatedAt = now)
+            existing.copy(budgetAmountPaise = budgetAmountPaise, updatedAt = now, periodId = periodId)
         } else {
             BudgetEntity(
                 id = UUID.randomUUID().toString(),
@@ -150,7 +162,8 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
                 month = month,
                 budgetAmountPaise = budgetAmountPaise,
                 createdAt = now,
-                updatedAt = now
+                updatedAt = now,
+                periodId = periodId
             )
         }
         budgetDao.upsert(entity)

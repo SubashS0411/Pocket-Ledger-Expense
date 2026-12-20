@@ -24,8 +24,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Restaurant
+import androidx.compose.material.icons.outlined.TrendingDown
+import androidx.compose.material.icons.outlined.TrendingFlat
+import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +70,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.MoneyDisplayStyle
 import com.example.ui.theme.MoneyMediumStyle
+import kotlin.math.abs
 
 @Composable
 fun HomeScreen(
@@ -72,7 +79,9 @@ fun HomeScreen(
     categories: List<CategoryEntity>,
     templates: List<ExpenseTemplateEntity>,
     onAddExpense: () -> Unit,
-    onQuickFoodExpense: (String) -> Unit,
+    onAddBusExpense: () -> Unit,
+    onAddFoodScreen: (String?) -> Unit,
+    onAddXeroxExpense: () -> Unit,
     onUseTemplate: (ExpenseTemplateEntity) -> Unit,
     onEditExpense: (ExpenseEntity) -> Unit,
     onSeeAllHistory: () -> Unit,
@@ -83,12 +92,26 @@ fun HomeScreen(
     val categoriesById = remember(categories) { categories.associateBy { it.id } }
     val recentExpenses = remember(expenses) { expenses.take(6) }
     val todayLabel = remember { DateTimeUtils.formatDate(System.currentTimeMillis()) }
-    val isDark = LocalLedgerColors.current.isDark
+    val semantic = LocalLedgerColors.current
+    val isDark = semantic.isDark
 
     val heroBrush = if (isDark) {
-        Brush.linearGradient(listOf(Color(0xFF312E81), Color(0xFF4338CA)))
+        Brush.linearGradient(listOf(Color(0xFF0E3830), Color(0xFF146B5B)))
     } else {
-        Brush.linearGradient(listOf(Color(0xFF3730A3), Color(0xFF4F46E5)))
+        Brush.linearGradient(listOf(Color(0xFF0F5447), Color(0xFF16A085)))
+    }
+
+    val delta = summary.todayVsYesterdayDeltaPaise
+    val deltaLabel = when {
+        summary.yesterdayPaise == 0L && summary.todayPaise == 0L -> "No spend today or yesterday"
+        delta > 0L -> "${MoneyUtils.formatInr(delta, includeDecimals = false)} more than yesterday"
+        delta < 0L -> "${MoneyUtils.formatInr(abs(delta), includeDecimals = false)} less than yesterday"
+        else -> "Same as yesterday"
+    }
+    val deltaIcon = when {
+        delta > 0L -> Icons.Outlined.TrendingUp
+        delta < 0L -> Icons.Outlined.TrendingDown
+        else -> Icons.Outlined.TrendingFlat
     }
 
     Box(
@@ -118,7 +141,7 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.onBackground
                         )
                         Text(
-                            text = "$todayLabel · Room + Cloud Sync",
+                            text = "$todayLabel · Local + Cloud Sync",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -163,28 +186,59 @@ fun HomeScreen(
                 }
             }
 
-            // Hero Today's Spending + Week/Month Gradient Card
+            // Hero Forest Teal Summary Card + Today vs Yesterday Delta
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .shadow(
-                            elevation = if (isDark) 0.dp else 14.dp,
+                            elevation = if (isDark) 0.dp else 12.dp,
                             shape = RoundedCornerShape(24.dp),
-                            ambientColor = Color(0x334338CA),
-                            spotColor = Color(0x384338CA)
+                            ambientColor = Color(0x2E146B5B),
+                            spotColor = Color(0x36146B5B)
                         )
                         .clip(RoundedCornerShape(24.dp))
                         .background(heroBrush)
                         .padding(22.dp)
                 ) {
                     Column {
-                        Text(
-                            text = "TODAY'S SPENDING",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.78f)
-                        )
-                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "TODAY'S SPENDING",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.8f)
+                            )
+                            Surface(
+                                color = Color.White.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(20.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = deltaIcon,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = deltaLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("home_yesterday_delta")
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = MoneyUtils.formatInr(summary.todayPaise),
                             style = MoneyDisplayStyle,
@@ -245,7 +299,59 @@ fun HomeScreen(
                 }
             }
 
-            // Circular Budget Ring Gauge (or clean Set Budget CTA)
+            // 4 Quick Actions: Add Bus, Add Food, Add Xerox, Add Other
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeader(title = "Quick Actions")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionTile(
+                            label = "Bus",
+                            icon = Icons.Outlined.DirectionsBus,
+                            fg = semantic.transportFg,
+                            bg = semantic.transportBg,
+                            onClick = onAddBusExpense,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_action_bus")
+                        )
+                        QuickActionTile(
+                            label = "Food",
+                            icon = Icons.Outlined.Restaurant,
+                            fg = semantic.foodFg,
+                            bg = semantic.foodBg,
+                            onClick = { onAddFoodScreen(null) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_action_food")
+                        )
+                        QuickActionTile(
+                            label = "Xerox",
+                            icon = Icons.Outlined.Description,
+                            fg = semantic.educationFg,
+                            bg = semantic.educationBg,
+                            onClick = onAddXeroxExpense,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_action_xerox")
+                        )
+                        QuickActionTile(
+                            label = "Other",
+                            icon = Icons.Outlined.Add,
+                            fg = semantic.otherFg,
+                            bg = semantic.otherBg,
+                            onClick = onAddExpense,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("home_action_other")
+                        )
+                    }
+                }
+            }
+
+            // Circular Budget Ring Gauge (explicitly framed as Budget Remaining)
             item {
                 val overallStatus = summary.overallBudgetStatus
                 if (overallStatus != null) {
@@ -288,7 +394,7 @@ fun HomeScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Unlock the ring gauge to track Budget Remaining",
+                                    text = "Track Budget Remaining with the progress ring",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -301,10 +407,9 @@ fun HomeScreen(
                 }
             }
 
-            // Quick Actions: Food & Templates
+            // One-tap Meal Chips & Saved Templates
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SectionHeader(title = "Quick Add")
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -312,17 +417,17 @@ fun HomeScreen(
                         DefaultCategories.foodQuickSubcategoryIds.forEach { foodSubId ->
                             val sub = categoriesById[foodSubId]
                             if (sub != null && !sub.isArchived) {
-                                val (fg, bg) = LocalLedgerColors.current.categoryTint(DefaultCategories.FOOD)
+                                val (fg, bg) = semantic.categoryTint(DefaultCategories.FOOD)
                                 Surface(
-                                    onClick = { onQuickFoodExpense(sub.id) },
+                                    onClick = { onAddFoodScreen(sub.id) },
                                     shape = RoundedCornerShape(20.dp),
                                     color = MaterialTheme.colorScheme.surface,
                                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                                    shadowElevation = if (isDark) 0.dp else 2.dp,
+                                    shadowElevation = if (isDark) 0.dp else 1.dp,
                                     modifier = Modifier.testTag("home_quick_${sub.id}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
@@ -359,11 +464,11 @@ fun HomeScreen(
                                 Surface(
                                     onClick = { onUseTemplate(tpl) },
                                     shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
                                     modifier = Modifier.testTag("home_template_${tpl.id}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
@@ -454,7 +559,7 @@ fun HomeScreen(
                         EmptyLedgerState(
                             icon = Icons.Outlined.ReceiptLong,
                             title = "No expenses yet",
-                            description = "Tap the + button below to record bus fares, meals, Xerox, and daily spending offline.",
+                            description = "Use Bus, Food, Xerox, or Other above to record your first transaction.",
                             action = {
                                 Button(
                                     onClick = onAddExpense,
@@ -489,6 +594,51 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    label: String,
+    icon: ImageVector,
+    fg: Color,
+    bg: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(bg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = fg,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
         }
     }
 }

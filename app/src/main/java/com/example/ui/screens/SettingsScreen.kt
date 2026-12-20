@@ -79,6 +79,7 @@ fun SettingsScreen(
     onInspectJsonRestore: (String) -> Unit,
     onNotify: (String) -> Unit,
     userEmail: String? = null,
+    databaseId: String = "",
     syncState: CloudSyncState = CloudSyncState.Idle,
     onSyncNow: () -> Unit = {},
     onSignOut: () -> Unit = {},
@@ -208,6 +209,16 @@ fun SettingsScreen(
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant
                                         }
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append("Local: $recordLabel · Room v${com.example.data.local.PocketLedgerDatabase.DATABASE_VERSION}")
+                                            if (databaseId.isNotBlank()) {
+                                                append(" · DB: $databaseId")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 if (syncState is CloudSyncState.Syncing) {
@@ -390,7 +401,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Pocket Ledger v1.0 · 100% offline Room storage",
+                                text = "Pocket Ledger v2.1 · Room v${com.example.data.local.PocketLedgerDatabase.DATABASE_VERSION} + Firestore cloud sync",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

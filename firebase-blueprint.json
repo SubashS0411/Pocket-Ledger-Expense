@@ -13,13 +13,25 @@
           "type": "integer",
           "description": "Positive integer amount in Indian paise."
         },
+        "currencyCode": {
+          "type": "string",
+          "description": "ISO currency code (default INR)."
+        },
         "categoryId": {
           "type": "string",
           "description": "Main category ID."
         },
+        "categoryNameSnapshot": {
+          "type": "string",
+          "description": "Optional snapshot of the main category name when recorded."
+        },
         "subcategoryId": {
           "type": "string",
           "description": "Optional subcategory ID."
+        },
+        "subcategoryNameSnapshot": {
+          "type": "string",
+          "description": "Optional snapshot of the subcategory name when recorded."
         },
         "spentAtEpochMillis": {
           "type": "integer",
@@ -60,6 +72,10 @@
         "destination": {
           "type": "string",
           "description": "Optional transport destination."
+        },
+        "createdFromTemplate": {
+          "type": "boolean",
+          "description": "True if this expense was prefilled from a saved template."
         },
         "createdAt": {
           "type": "string",
@@ -161,6 +177,10 @@
           "type": "integer",
           "description": "Calendar month (1..12)."
         },
+        "periodId": {
+          "type": "string",
+          "description": "Canonical YYYY-MM period identifier."
+        },
         "budgetAmountPaise": {
           "type": "integer",
           "description": "Positive monthly limit in Indian paise."
@@ -235,6 +255,10 @@
         "createdAtEpochMillis": {
           "type": "integer",
           "description": "Local creation epoch millis."
+        },
+        "updatedAtEpochMillis": {
+          "type": "integer",
+          "description": "Local update epoch millis for conflict-safe sync."
         },
         "createdAt": {
           "type": "string",

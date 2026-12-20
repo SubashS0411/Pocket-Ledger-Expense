@@ -16,14 +16,14 @@ import com.example.data.local.seed.DefaultCategories
 import com.example.data.preferences.ThemeMode
 
 private val LightColorScheme = lightColorScheme(
-    primary = IndigoLight,
-    onPrimary = OnIndigoLight,
-    primaryContainer = IndigoContainerLight,
-    onPrimaryContainer = OnIndigoContainerLight,
-    secondary = SlateSecondaryLight,
-    onSecondary = OnSlateSecondaryLight,
-    secondaryContainer = SlateSecondaryContainerLight,
-    onSecondaryContainer = OnSlateSecondaryContainerLight,
+    primary = TealPrimaryLight,
+    onPrimary = OnTealPrimaryLight,
+    primaryContainer = TealContainerLight,
+    onPrimaryContainer = OnTealContainerLight,
+    secondary = TealSecondaryLight,
+    onSecondary = OnTealSecondaryLight,
+    secondaryContainer = TealSecondaryContainerLight,
+    onSecondaryContainer = OnTealSecondaryContainerLight,
     background = BackgroundLight,
     onBackground = OnBackgroundLight,
     surface = SurfaceLight,
@@ -37,21 +37,21 @@ private val LightColorScheme = lightColorScheme(
     errorContainer = ErrorContainerLight,
     onErrorContainer = OnErrorContainerLight,
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF8FAFC),
-    surfaceContainer = Color(0xFFF1F5F9),
-    surfaceContainerHigh = Color(0xFFE2E8F0),
-    surfaceContainerHighest = Color(0xFFCBD5E1)
+    surfaceContainerLow = Color(0xFFF7F8F6),
+    surfaceContainer = Color(0xFFEEF2EF),
+    surfaceContainerHigh = Color(0xFFE4EAE6),
+    surfaceContainerHighest = Color(0xFFD5DFD9)
 )
 
 private val DarkColorScheme = darkColorScheme(
-    primary = IndigoDark,
-    onPrimary = OnIndigoDark,
-    primaryContainer = IndigoContainerDark,
-    onPrimaryContainer = OnIndigoContainerDark,
-    secondary = SlateSecondaryDark,
-    onSecondary = OnSlateSecondaryDark,
-    secondaryContainer = SlateSecondaryContainerDark,
-    onSecondaryContainer = OnSlateSecondaryContainerDark,
+    primary = TealPrimaryDark,
+    onPrimary = OnTealPrimaryDark,
+    primaryContainer = TealContainerDark,
+    onPrimaryContainer = OnTealContainerDark,
+    secondary = TealSecondaryDark,
+    onSecondary = OnTealSecondaryDark,
+    secondaryContainer = TealSecondaryContainerDark,
+    onSecondaryContainer = OnTealSecondaryContainerDark,
     background = BackgroundDark,
     onBackground = OnBackgroundDark,
     surface = SurfaceDark,
@@ -64,11 +64,11 @@ private val DarkColorScheme = darkColorScheme(
     onError = OnErrorDark,
     errorContainer = ErrorContainerDark,
     onErrorContainer = OnErrorContainerDark,
-    surfaceContainerLowest = Color(0xFF070B14),
-    surfaceContainerLow = Color(0xFF0B1120),
-    surfaceContainer = Color(0xFF111827),
-    surfaceContainerHigh = Color(0xFF1E293B),
-    surfaceContainerHighest = Color(0xFF334155)
+    surfaceContainerLowest = Color(0xFF090F0D),
+    surfaceContainerLow = Color(0xFF0D1512),
+    surfaceContainer = Color(0xFF15201C),
+    surfaceContainerHigh = Color(0xFF1E2D28),
+    surfaceContainerHighest = Color(0xFF2B3F38)
 )
 
 @Immutable

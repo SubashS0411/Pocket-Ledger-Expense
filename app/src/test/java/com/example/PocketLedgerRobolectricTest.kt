@@ -169,7 +169,9 @@ class PocketLedgerRobolectricTest {
         assertTrue(csv.contains("Breakfast"))
 
         val jsonBackup = backupRepo.exportJsonBackup()
-        assertTrue(jsonBackup.contains("\"schemaVersion\": 1"))
+        assertTrue(jsonBackup.contains("\"schemaVersion\": 2"))
+        assertTrue(jsonBackup.contains("\"currencyCode\": \"INR\""))
+        assertTrue(jsonBackup.contains("\"periodId\": \"2026-12\""))
 
         // Merge back into same DB -> detects 1 duplicate and skips it
         val preview = backupRepo.inspectBackup(jsonBackup).getOrThrow()
@@ -210,4 +212,61 @@ class PocketLedgerRobolectricTest {
         val result = backupRepo.inspectBackup("{ \"not\": \"a valid backup\" }")
         assertTrue(result.isFailure)
     }
+
+    @Test
+    fun `saveExpense populates category snapshots and v1 backup restores cleanly`() = runTest {
+        repo.ensureDefaultCategoriesSeeded()
+        val t = 1797729000000L
+        repo.saveExpense(
+            ExpenseEntity(
+                id = "snap-1",
+                amountPaise = 2500L,
+                categoryId = DefaultCategories.EDUCATION,
+                subcategoryId = DefaultCategories.XEROX,
+                spentAtEpochMillis = t,
+                timeZoneId = "Asia/Kolkata",
+                createdAtEpochMillis = t,
+                updatedAtEpochMillis = t
+            )
+        )
+        val saved = repo.getExpenseById("snap-1")!!
+        assertEquals("INR", saved.currencyCode)
+        assertEquals("Education", saved.categoryNameSnapshot)
+        assertEquals("Xerox", saved.subcategoryNameSnapshot)
+
+        val v1Json = """
+            {
+              "schemaVersion": 1,
+              "exportedAtEpochMillis": $t,
+              "categories": [],
+              "expenses": [
+                {
+                  "id": "v1-exp-1",
+                  "amountPaise": 1500,
+                  "categoryId": "${DefaultCategories.TRANSPORT}",
+                  "subcategoryId": "${DefaultCategories.MORNING_BUS}",
+                  "spentAtEpochMillis": $t,
+                  "timeZoneId": "Asia/Kolkata",
+                  "createdAtEpochMillis": $t,
+                  "updatedAtEpochMillis": $t
+                }
+              ],
+              "budgets": [
+                {
+                  "id": "v1-bud-1",
+                  "year": 2026,
+                  "month": 11,
+                  "budgetAmountPaise": 300000,
+                  "createdAt": $t,
+                  "updatedAt": $t
+                }
+              ],
+              "templates": []
+            }
+        """.trimIndent()
+        val parsed = backupRepo.parseAndValidateBackupJson(v1Json).getOrThrow()
+        assertEquals("INR", parsed.expenses.first().currencyCode)
+        assertEquals("2026-11", parsed.budgets.first().periodId)
+    }
 }
+

@@ -20,5 +20,6 @@ data class ExpenseTemplateEntity(
     val paymentMethod: String? = null,
     val startingLocation: String? = null,
     val destination: String? = null,
-    val createdAt: Long
+    val createdAt: Long,
+    val updatedAt: Long = createdAt
 )

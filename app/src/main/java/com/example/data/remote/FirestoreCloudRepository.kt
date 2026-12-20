@@ -9,6 +9,7 @@ import com.example.data.local.entity.ExpenseTemplateEntity
 import com.example.data.repository.LedgerRepository
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentReference
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -30,8 +31,162 @@ data class CloudSyncResult(
     val pulledExpenses: Int = 0,
     val syncedCategories: Int = 0,
     val syncedBudgets: Int = 0,
-    val syncedTemplates: Int = 0
+    val syncedTemplates: Int = 0,
+    val failedItems: Int = 0,
+    val firstErrorMessage: String? = null
 )
+
+internal fun sanitizeFirestoreId(raw: String): String =
+    raw.takeIf { it.isNotEmpty() && it.length <= 128 && VALID_ID_REGEX.matches(it) }
+        ?: throw IllegalArgumentException("Invalid document ID format.")
+
+internal fun buildExpenseCreateMap(uid: String, expense: ExpenseEntity): Map<String, Any> {
+    require(expense.amountPaise in 1L..100_000_000_000L) { "Amount out of bounds." }
+    val createdMs = expense.createdAtEpochMillis.coerceAtLeast(1L)
+    val updatedMs = expense.updatedAtEpochMillis.coerceAtLeast(createdMs)
+    return buildMap<String, Any?> {
+        put("userId", uid)
+        put("amountPaise", expense.amountPaise)
+        put("currencyCode", expense.currencyCode.ifBlank { "INR" }.take(8))
+        put("categoryId", sanitizeFirestoreId(expense.categoryId))
+        put("categoryNameSnapshot", expense.categoryNameSnapshot?.trim()?.takeIf { it.isNotEmpty() }?.take(80))
+        put("subcategoryId", expense.subcategoryId?.takeIf { VALID_ID_REGEX.matches(it) })
+        put("subcategoryNameSnapshot", expense.subcategoryNameSnapshot?.trim()?.takeIf { it.isNotEmpty() }?.take(80))
+        put("spentAtEpochMillis", expense.spentAtEpochMillis.coerceAtLeast(1L))
+        put("timeZoneId", expense.timeZoneId.ifBlank { "Asia/Kolkata" }.take(64))
+        put("createdAtEpochMillis", createdMs)
+        put("updatedAtEpochMillis", updatedMs)
+        put("paymentMethod", expense.paymentMethod?.trim()?.takeIf { it.isNotEmpty() }?.take(40))
+        put("description", expense.description?.trim()?.takeIf { it.isNotEmpty() }?.take(500))
+        put("journeyType", expense.journeyType?.trim()?.takeIf { it.isNotEmpty() }?.take(60))
+        put(
+            "arrivalAtEpochMillis",
+            expense.arrivalAtEpochMillis?.takeIf { it >= expense.spentAtEpochMillis }
+        )
+        put("startingLocation", expense.startingLocation?.trim()?.takeIf { it.isNotEmpty() }?.take(120))
+        put("destination", expense.destination?.trim()?.takeIf { it.isNotEmpty() }?.take(120))
+        put("createdFromTemplate", expense.createdFromTemplate)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }.filterValues { it != null }.mapValues { it.value!! }
+}
+
+internal fun buildExpenseUpdateMap(expense: ExpenseEntity): Map<String, Any> {
+    require(expense.amountPaise in 1L..100_000_000_000L) { "Amount out of bounds." }
+    val createdMs = expense.createdAtEpochMillis.coerceAtLeast(1L)
+    val updatedMs = expense.updatedAtEpochMillis.coerceAtLeast(createdMs)
+    return mapOf(
+        "amountPaise" to expense.amountPaise,
+        "currencyCode" to expense.currencyCode.ifBlank { "INR" }.take(8),
+        "categoryId" to sanitizeFirestoreId(expense.categoryId),
+        "categoryNameSnapshot" to (expense.categoryNameSnapshot?.trim()?.takeIf { it.isNotEmpty() }?.take(80) ?: FieldValue.delete()),
+        "subcategoryId" to (expense.subcategoryId?.takeIf { VALID_ID_REGEX.matches(it) } ?: FieldValue.delete()),
+        "subcategoryNameSnapshot" to (expense.subcategoryNameSnapshot?.trim()?.takeIf { it.isNotEmpty() }?.take(80) ?: FieldValue.delete()),
+        "spentAtEpochMillis" to expense.spentAtEpochMillis.coerceAtLeast(1L),
+        "timeZoneId" to expense.timeZoneId.ifBlank { "Asia/Kolkata" }.take(64),
+        "updatedAtEpochMillis" to updatedMs,
+        "paymentMethod" to (expense.paymentMethod?.trim()?.takeIf { it.isNotEmpty() }?.take(40) ?: FieldValue.delete()),
+        "description" to (expense.description?.trim()?.takeIf { it.isNotEmpty() }?.take(500) ?: FieldValue.delete()),
+        "journeyType" to (expense.journeyType?.trim()?.takeIf { it.isNotEmpty() }?.take(60) ?: FieldValue.delete()),
+        "arrivalAtEpochMillis" to (expense.arrivalAtEpochMillis?.takeIf { it >= expense.spentAtEpochMillis } ?: FieldValue.delete()),
+        "startingLocation" to (expense.startingLocation?.trim()?.takeIf { it.isNotEmpty() }?.take(120) ?: FieldValue.delete()),
+        "destination" to (expense.destination?.trim()?.takeIf { it.isNotEmpty() }?.take(120) ?: FieldValue.delete()),
+        "createdFromTemplate" to expense.createdFromTemplate,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+internal fun buildCategoryCreateMap(uid: String, category: CategoryEntity): Map<String, Any> =
+    buildMap<String, Any?> {
+        put("userId", uid)
+        put("name", category.name.trim().ifEmpty { "Category" }.take(80))
+        put("icon", category.icon.trim().ifEmpty { "category" }.take(60))
+        put("categoryType", category.categoryType)
+        put("parentCategoryId", category.parentCategoryId?.takeIf { VALID_ID_REGEX.matches(it) })
+        put("defaultCategory", category.isDefault)
+        put("archived", category.isArchived)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }.filterValues { it != null }.mapValues { it.value!! }
+
+internal fun buildCategoryUpdateMap(category: CategoryEntity): Map<String, Any> = mapOf(
+    "name" to category.name.trim().ifEmpty { "Category" }.take(80),
+    "icon" to category.icon.trim().ifEmpty { "category" }.take(60),
+    "categoryType" to category.categoryType,
+    "parentCategoryId" to (category.parentCategoryId?.takeIf { VALID_ID_REGEX.matches(it) } ?: FieldValue.delete()),
+    "archived" to category.isArchived,
+    "updatedAt" to FieldValue.serverTimestamp()
+)
+
+internal fun buildBudgetCreateMap(uid: String, budget: BudgetEntity): Map<String, Any> {
+    require(budget.budgetAmountPaise in 1L..100_000_000_000L) { "Budget amount out of bounds." }
+    val createdMs = budget.createdAt.coerceAtLeast(1L)
+    val updatedMs = budget.updatedAt.coerceAtLeast(createdMs)
+    return buildMap<String, Any?> {
+        put("userId", uid)
+        put("categoryId", budget.categoryId?.takeIf { VALID_ID_REGEX.matches(it) })
+        put("year", budget.year.coerceIn(2000, 2100))
+        put("month", budget.month.coerceIn(1, 12))
+        put("periodId", budget.periodId.ifBlank { BudgetEntity.formatPeriodId(budget.year, budget.month) })
+        put("budgetAmountPaise", budget.budgetAmountPaise)
+        put("createdAtEpochMillis", createdMs)
+        put("updatedAtEpochMillis", updatedMs)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }.filterValues { it != null }.mapValues { it.value!! }
+}
+
+internal fun buildBudgetUpdateMap(budget: BudgetEntity): Map<String, Any> {
+    require(budget.budgetAmountPaise in 1L..100_000_000_000L) { "Budget amount out of bounds." }
+    val createdMs = budget.createdAt.coerceAtLeast(1L)
+    val updatedMs = budget.updatedAt.coerceAtLeast(createdMs)
+    return mapOf(
+        "categoryId" to (budget.categoryId?.takeIf { VALID_ID_REGEX.matches(it) } ?: FieldValue.delete()),
+        "year" to budget.year.coerceIn(2000, 2100),
+        "month" to budget.month.coerceIn(1, 12),
+        "periodId" to budget.periodId.ifBlank { BudgetEntity.formatPeriodId(budget.year, budget.month) },
+        "budgetAmountPaise" to budget.budgetAmountPaise,
+        "updatedAtEpochMillis" to updatedMs,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
+
+internal fun buildTemplateCreateMap(uid: String, template: ExpenseTemplateEntity): Map<String, Any> {
+    require(template.defaultAmountPaise in 1L..100_000_000_000L) { "Template amount out of bounds." }
+    val createdMs = template.createdAt.coerceAtLeast(1L)
+    val updatedMs = template.updatedAt.coerceAtLeast(createdMs)
+    return buildMap<String, Any?> {
+        put("userId", uid)
+        put("templateName", template.templateName.trim().ifEmpty { "Template" }.take(80))
+        put("categoryId", sanitizeFirestoreId(template.categoryId))
+        put("subcategoryId", template.subcategoryId?.takeIf { VALID_ID_REGEX.matches(it) })
+        put("defaultAmountPaise", template.defaultAmountPaise)
+        put("paymentMethod", template.paymentMethod?.trim()?.takeIf { it.isNotEmpty() }?.take(40))
+        put("startingLocation", template.startingLocation?.trim()?.takeIf { it.isNotEmpty() }?.take(120))
+        put("destination", template.destination?.trim()?.takeIf { it.isNotEmpty() }?.take(120))
+        put("createdAtEpochMillis", createdMs)
+        put("updatedAtEpochMillis", updatedMs)
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
+    }.filterValues { it != null }.mapValues { it.value!! }
+}
+
+internal fun buildTemplateUpdateMap(template: ExpenseTemplateEntity): Map<String, Any> {
+    require(template.defaultAmountPaise in 1L..100_000_000_000L) { "Template amount out of bounds." }
+    val createdMs = template.createdAt.coerceAtLeast(1L)
+    val updatedMs = template.updatedAt.coerceAtLeast(createdMs)
+    return mapOf(
+        "templateName" to template.templateName.trim().ifEmpty { "Template" }.take(80),
+        "categoryId" to sanitizeFirestoreId(template.categoryId),
+        "subcategoryId" to (template.subcategoryId?.takeIf { VALID_ID_REGEX.matches(it) } ?: FieldValue.delete()),
+        "defaultAmountPaise" to template.defaultAmountPaise,
+        "paymentMethod" to (template.paymentMethod?.trim()?.takeIf { it.isNotEmpty() }?.take(40) ?: FieldValue.delete()),
+        "startingLocation" to (template.startingLocation?.trim()?.takeIf { it.isNotEmpty() }?.take(120) ?: FieldValue.delete()),
+        "destination" to (template.destination?.trim()?.takeIf { it.isNotEmpty() }?.take(120) ?: FieldValue.delete()),
+        "updatedAtEpochMillis" to updatedMs,
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+}
 
 /**
  * Manages authenticated per-user Firestore cloud backup & sync under /users/{uid}/...
@@ -51,10 +206,33 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
         auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
 
-    private fun sanitizeId(raw: String): String = raw.takeIf { it.isNotEmpty() && it.length <= 128 && VALID_ID_REGEX.matches(it) }
-        ?: throw IllegalArgumentException("Invalid document ID format.")
-
     private fun userDoc(uid: String) = db.collection("users").document(uid)
+
+    /**
+     * Writes directly without an extra ref.get() pre-read.
+     * - For updates: attempts update first and falls back to set(createMap) if NOT_FOUND.
+     * - For creates: writes set(createMap) directly.
+     */
+    private suspend fun writeDocument(
+        ref: DocumentReference,
+        isUpdate: Boolean,
+        createMap: Map<String, Any>,
+        updateMap: Map<String, Any>
+    ) {
+        if (isUpdate) {
+            try {
+                ref.update(updateMap).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                    ref.set(createMap).await()
+                } else {
+                    throw e
+                }
+            }
+        } else {
+            ref.set(createMap).await()
+        }
+    }
 
     // ---- Realtime observation (with two-tier CancellationException unwrapping) ----
 
@@ -86,51 +264,24 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
 
     // ---- Expenses ----
 
-    suspend fun upsertExpense(expense: ExpenseEntity): Result<Unit> {
+    suspend fun upsertExpense(expense: ExpenseEntity, isUpdate: Boolean = false): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/expenses/${expense.id}"
         return try {
             val uid = requireUserId()
-            val id = sanitizeId(expense.id)
-            require(expense.amountPaise in 1L..100_000_000_000L) { "Amount out of bounds." }
+            val id = sanitizeFirestoreId(expense.id)
             val ref = userDoc(uid).collection("expenses").document(id)
             docPath = ref.path
-            val existingSnap = ref.get().await()
-
-            val payload = buildMap<String, Any?> {
-                put("userId", uid)
-                put("amountPaise", expense.amountPaise)
-                put("categoryId", sanitizeId(expense.categoryId))
-                put("subcategoryId", expense.subcategoryId?.takeIf { VALID_ID_REGEX.matches(it) })
-                put("spentAtEpochMillis", expense.spentAtEpochMillis.coerceAtLeast(1L))
-                put("timeZoneId", expense.timeZoneId.ifBlank { "Asia/Kolkata" }.take(64))
-                put("updatedAtEpochMillis", expense.updatedAtEpochMillis.coerceAtLeast(expense.createdAtEpochMillis))
-                put("paymentMethod", expense.paymentMethod?.trim()?.takeIf { it.isNotEmpty() }?.take(40))
-                put("description", expense.description?.trim()?.takeIf { it.isNotEmpty() }?.take(500))
-                put("journeyType", expense.journeyType?.trim()?.takeIf { it.isNotEmpty() }?.take(60))
-                put(
-                    "arrivalAtEpochMillis",
-                    expense.arrivalAtEpochMillis?.takeIf { it >= expense.spentAtEpochMillis }
-                )
-                put("startingLocation", expense.startingLocation?.trim()?.takeIf { it.isNotEmpty() }?.take(120))
-                put("destination", expense.destination?.trim()?.takeIf { it.isNotEmpty() }?.take(120))
-                put("updatedAt", FieldValue.serverTimestamp())
-            }.filterValues { it != null }
-
-            if (existingSnap.exists()) {
-                val updateMap = payload.filterKeys { it != "userId" }
-                ref.update(updateMap).await()
-            } else {
-                val createMap = payload + mapOf(
-                    "createdAtEpochMillis" to expense.createdAtEpochMillis.coerceAtLeast(1L),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-                ref.set(createMap).await()
-            }
+            writeDocument(
+                ref = ref,
+                isUpdate = isUpdate,
+                createMap = buildExpenseCreateMap(uid, expense),
+                updateMap = buildExpenseUpdateMap(expense)
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
+            handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -139,7 +290,7 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/expenses/$expenseId"
         return try {
             val uid = requireUserId()
-            val id = sanitizeId(expenseId)
+            val id = sanitizeFirestoreId(expenseId)
             val ref = userDoc(uid).collection("expenses").document(id)
             docPath = ref.path
             ref.delete().await()
@@ -154,40 +305,24 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
 
     // ---- Categories ----
 
-    suspend fun upsertCategory(category: CategoryEntity): Result<Unit> {
+    suspend fun upsertCategory(category: CategoryEntity, isUpdate: Boolean = false): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/categories/${category.id}"
         return try {
             val uid = requireUserId()
-            val id = sanitizeId(category.id)
+            val id = sanitizeFirestoreId(category.id)
             val ref = userDoc(uid).collection("categories").document(id)
             docPath = ref.path
-            val existingSnap = ref.get().await()
-
-            val payload = buildMap<String, Any?> {
-                put("userId", uid)
-                put("name", category.name.trim().ifEmpty { "Category" }.take(80))
-                put("icon", category.icon.trim().ifEmpty { "category" }.take(60))
-                put("categoryType", category.categoryType)
-                put("parentCategoryId", category.parentCategoryId?.takeIf { VALID_ID_REGEX.matches(it) })
-                put("archived", category.isArchived)
-                put("updatedAt", FieldValue.serverTimestamp())
-            }.filterValues { it != null }
-
-            if (existingSnap.exists()) {
-                val updateMap = payload.filterKeys { it != "userId" }
-                ref.update(updateMap).await()
-            } else {
-                val createMap = payload + mapOf(
-                    "defaultCategory" to category.isDefault,
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-                ref.set(createMap).await()
-            }
+            writeDocument(
+                ref = ref,
+                isUpdate = isUpdate,
+                createMap = buildCategoryCreateMap(uid, category),
+                updateMap = buildCategoryUpdateMap(category)
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
+            handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -196,7 +331,7 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/categories/$categoryId"
         return try {
             val uid = requireUserId()
-            val ref = userDoc(uid).collection("categories").document(sanitizeId(categoryId))
+            val ref = userDoc(uid).collection("categories").document(sanitizeFirestoreId(categoryId))
             docPath = ref.path
             ref.delete().await()
             Result.success(Unit)
@@ -210,41 +345,24 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
 
     // ---- Budgets ----
 
-    suspend fun upsertBudget(budget: BudgetEntity): Result<Unit> {
+    suspend fun upsertBudget(budget: BudgetEntity, isUpdate: Boolean = false): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/budgets/${budget.id}"
         return try {
             val uid = requireUserId()
-            val id = sanitizeId(budget.id)
-            require(budget.budgetAmountPaise in 1L..100_000_000_000L) { "Budget amount out of bounds." }
+            val id = sanitizeFirestoreId(budget.id)
             val ref = userDoc(uid).collection("budgets").document(id)
             docPath = ref.path
-            val existingSnap = ref.get().await()
-
-            val payload = buildMap<String, Any?> {
-                put("userId", uid)
-                put("categoryId", budget.categoryId?.takeIf { VALID_ID_REGEX.matches(it) })
-                put("year", budget.year.coerceIn(2000, 2100))
-                put("month", budget.month.coerceIn(1, 12))
-                put("budgetAmountPaise", budget.budgetAmountPaise)
-                put("updatedAtEpochMillis", budget.updatedAt.coerceAtLeast(budget.createdAt))
-                put("updatedAt", FieldValue.serverTimestamp())
-            }.filterValues { it != null }
-
-            if (existingSnap.exists()) {
-                val updateMap = payload.filterKeys { it != "userId" }
-                ref.update(updateMap).await()
-            } else {
-                val createMap = payload + mapOf(
-                    "createdAtEpochMillis" to budget.createdAt.coerceAtLeast(1L),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-                ref.set(createMap).await()
-            }
+            writeDocument(
+                ref = ref,
+                isUpdate = isUpdate,
+                createMap = buildBudgetCreateMap(uid, budget),
+                updateMap = buildBudgetUpdateMap(budget)
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
+            handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -253,7 +371,7 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/budgets/$budgetId"
         return try {
             val uid = requireUserId()
-            val ref = userDoc(uid).collection("budgets").document(sanitizeId(budgetId))
+            val ref = userDoc(uid).collection("budgets").document(sanitizeFirestoreId(budgetId))
             docPath = ref.path
             ref.delete().await()
             Result.success(Unit)
@@ -267,43 +385,24 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
 
     // ---- Templates ----
 
-    suspend fun upsertTemplate(template: ExpenseTemplateEntity): Result<Unit> {
+    suspend fun upsertTemplate(template: ExpenseTemplateEntity, isUpdate: Boolean = false): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/templates/${template.id}"
         return try {
             val uid = requireUserId()
-            val id = sanitizeId(template.id)
-            require(template.defaultAmountPaise in 1L..100_000_000_000L) { "Template amount out of bounds." }
+            val id = sanitizeFirestoreId(template.id)
             val ref = userDoc(uid).collection("templates").document(id)
             docPath = ref.path
-            val existingSnap = ref.get().await()
-
-            val payload = buildMap<String, Any?> {
-                put("userId", uid)
-                put("templateName", template.templateName.trim().ifEmpty { "Template" }.take(80))
-                put("categoryId", sanitizeId(template.categoryId))
-                put("subcategoryId", template.subcategoryId?.takeIf { VALID_ID_REGEX.matches(it) })
-                put("defaultAmountPaise", template.defaultAmountPaise)
-                put("paymentMethod", template.paymentMethod?.trim()?.takeIf { it.isNotEmpty() }?.take(40))
-                put("startingLocation", template.startingLocation?.trim()?.takeIf { it.isNotEmpty() }?.take(120))
-                put("destination", template.destination?.trim()?.takeIf { it.isNotEmpty() }?.take(120))
-                put("updatedAt", FieldValue.serverTimestamp())
-            }.filterValues { it != null }
-
-            if (existingSnap.exists()) {
-                val updateMap = payload.filterKeys { it != "userId" }
-                ref.update(updateMap).await()
-            } else {
-                val createMap = payload + mapOf(
-                    "createdAtEpochMillis" to template.createdAt.coerceAtLeast(1L),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-                ref.set(createMap).await()
-            }
+            writeDocument(
+                ref = ref,
+                isUpdate = isUpdate,
+                createMap = buildTemplateCreateMap(uid, template),
+                updateMap = buildTemplateUpdateMap(template)
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
+            handleFirestoreError(e, if (isUpdate) OperationType.UPDATE else OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -312,7 +411,7 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/templates/$templateId"
         return try {
             val uid = requireUserId()
-            val ref = userDoc(uid).collection("templates").document(sanitizeId(templateId))
+            val ref = userDoc(uid).collection("templates").document(sanitizeFirestoreId(templateId))
             docPath = ref.path
             ref.delete().await()
             Result.success(Unit)
@@ -324,7 +423,7 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
         }
     }
 
-    // ---- Full bidirectional sync between local Room and Firestore ----
+    // ---- Fault-tolerant bidirectional sync between local Room and Firestore ----
 
     suspend fun syncWithRoom(ledgerRepository: LedgerRepository): Result<CloudSyncResult> {
         var currentPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
@@ -332,98 +431,187 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
             val uid = requireUserId()
             ledgerRepository.ensureDefaultCategoriesSeeded()
 
-            // 1. Categories first (so Room FK constraints are always satisfied on expense pull)
-            currentPath = "users/$uid/categories"
-            val remoteCategories = userDoc(uid).collection("categories").get().await()
-                .toObjects(CategoryCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .map { it.toEntity() }
-            val localCategories = ledgerRepository.allCategories.first()
-            val localCatIds = localCategories.map { it.id }.toSet()
             var syncedCats = 0
-            remoteCategories.forEach { remoteCat ->
-                if (remoteCat.id !in localCatIds) {
-                    ledgerRepository.upsertCategoryFromCloud(remoteCat)
-                    syncedCats++
+            var pulled = 0
+            var pushed = 0
+            var syncedBudgets = 0
+            var syncedTemplates = 0
+            var failedItems = 0
+            var firstError: String? = null
+
+            fun recordFailure(err: Throwable) {
+                failedItems++
+                if (firstError == null) {
+                    firstError = err.localizedMessage ?: err.message ?: err::class.simpleName ?: "Sync failed"
                 }
             }
-            localCategories.filter { !it.isDefault }.forEach { localCat ->
-                upsertCategory(localCat).getOrThrow()
-                syncedCats++
+
+            // 1. Categories first (so Room FK constraints are satisfied on expense pull)
+            currentPath = "users/$uid/categories"
+            try {
+                val remoteCategories = userDoc(uid).collection("categories").get().await()
+                    .toObjects(CategoryCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .map { it.toEntity() }
+                val remoteCatById = remoteCategories.associateBy { it.id }
+                val localCategories = ledgerRepository.allCategories.first()
+                val localCatIds = localCategories.map { it.id }.toSet()
+
+                remoteCategories.forEach { remoteCat ->
+                    if (remoteCat.id !in localCatIds) {
+                        try {
+                            ledgerRepository.upsertCategoryFromCloud(remoteCat)
+                            syncedCats++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            recordFailure(e)
+                        }
+                    }
+                }
+                localCategories.filter { !it.isDefault }.forEach { localCat ->
+                    val remote = remoteCatById[localCat.id]
+                    val needsPush = remote == null ||
+                        remote.name != localCat.name ||
+                        remote.icon != localCat.icon ||
+                        remote.isArchived != localCat.isArchived
+                    if (needsPush) {
+                        upsertCategory(localCat, isUpdate = remote != null)
+                            .onSuccess { syncedCats++ }
+                            .onFailure { recordFailure(it) }
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.LIST, currentPath)
+                recordFailure(e)
             }
 
             // 2. Expenses (latest updatedAtEpochMillis wins)
             currentPath = "users/$uid/expenses"
-            val remoteExpenses = userDoc(uid).collection("expenses").get().await()
-                .toObjects(ExpenseCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .map { it.toEntity() }
-            val localExpenses = ledgerRepository.allExpenses.first()
-            val localById = localExpenses.associateBy { it.id }
-            val remoteById = remoteExpenses.associateBy { it.id }
+            try {
+                val remoteExpenses = userDoc(uid).collection("expenses").get().await()
+                    .toObjects(ExpenseCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .map { it.toEntity() }
+                val localExpenses = ledgerRepository.allExpenses.first()
+                val localById = localExpenses.associateBy { it.id }
+                val remoteById = remoteExpenses.associateBy { it.id }
 
-            var pulled = 0
-            var pushed = 0
-            remoteExpenses.forEach { remote ->
-                val local = localById[remote.id]
-                if (local == null || remote.updatedAtEpochMillis > local.updatedAtEpochMillis) {
-                    ledgerRepository.saveExpense(remote)
-                    pulled++
+                remoteExpenses.forEach { remote ->
+                    val local = localById[remote.id]
+                    if (local == null || remote.updatedAtEpochMillis > local.updatedAtEpochMillis) {
+                        try {
+                            ledgerRepository.saveExpense(remote)
+                            pulled++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            recordFailure(e)
+                        }
+                    }
                 }
-            }
-            localExpenses.forEach { local ->
-                val remote = remoteById[local.id]
-                if (remote == null || local.updatedAtEpochMillis > remote.updatedAtEpochMillis) {
-                    upsertExpense(local).getOrThrow()
-                    pushed++
+                localExpenses.forEach { local ->
+                    val remote = remoteById[local.id]
+                    if (remote == null || local.updatedAtEpochMillis > remote.updatedAtEpochMillis) {
+                        upsertExpense(local, isUpdate = remote != null)
+                            .onSuccess { pushed++ }
+                            .onFailure { recordFailure(it) }
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.LIST, currentPath)
+                recordFailure(e)
             }
 
             // 3. Budgets
             currentPath = "users/$uid/budgets"
-            val remoteBudgets = userDoc(uid).collection("budgets").get().await()
-                .toObjects(BudgetCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .map { it.toEntity() }
-            val localBudgets = ledgerRepository.allBudgets.first()
-            val localBudById = localBudgets.associateBy { it.id }
-            val remoteBudById = remoteBudgets.associateBy { it.id }
-            var syncedBudgets = 0
-            remoteBudgets.forEach { remote ->
-                val local = localBudById[remote.id]
-                if (local == null || remote.updatedAt > local.updatedAt) {
-                    ledgerRepository.upsertBudgetFromCloud(remote)
-                    syncedBudgets++
+            try {
+                val remoteBudgets = userDoc(uid).collection("budgets").get().await()
+                    .toObjects(BudgetCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .map { it.toEntity() }
+                val localBudgets = ledgerRepository.allBudgets.first()
+                val localBudById = localBudgets.associateBy { it.id }
+                val remoteBudById = remoteBudgets.associateBy { it.id }
+
+                remoteBudgets.forEach { remote ->
+                    val local = localBudById[remote.id]
+                    if (local == null || remote.updatedAt > local.updatedAt) {
+                        try {
+                            ledgerRepository.upsertBudgetFromCloud(remote)
+                            syncedBudgets++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            recordFailure(e)
+                        }
+                    }
                 }
-            }
-            localBudgets.forEach { local ->
-                val remote = remoteBudById[local.id]
-                if (remote == null || local.updatedAt > remote.updatedAt) {
-                    upsertBudget(local).getOrThrow()
-                    syncedBudgets++
+                localBudgets.forEach { local ->
+                    val remote = remoteBudById[local.id]
+                    if (remote == null || local.updatedAt > remote.updatedAt) {
+                        upsertBudget(local, isUpdate = remote != null)
+                            .onSuccess { syncedBudgets++ }
+                            .onFailure { recordFailure(it) }
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.LIST, currentPath)
+                recordFailure(e)
             }
 
             // 4. Templates
             currentPath = "users/$uid/templates"
-            val remoteTemplates = userDoc(uid).collection("templates").get().await()
-                .toObjects(TemplateCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                .map { it.toEntity() }
-            val localTemplates = ledgerRepository.allTemplates.first()
-            val localTplIds = localTemplates.map { it.id }.toSet()
-            val remoteTplIds = remoteTemplates.map { it.id }.toSet()
-            var syncedTemplates = 0
-            remoteTemplates.forEach { remote ->
-                if (remote.id !in localTplIds) {
-                    ledgerRepository.saveTemplate(remote)
-                    syncedTemplates++
+            try {
+                val remoteTemplates = userDoc(uid).collection("templates").get().await()
+                    .toObjects(TemplateCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .map { it.toEntity() }
+                val localTemplates = ledgerRepository.allTemplates.first()
+                val localTplById = localTemplates.associateBy { it.id }
+                val remoteTplById = remoteTemplates.associateBy { it.id }
+
+                remoteTemplates.forEach { remote ->
+                    val local = localTplById[remote.id]
+                    if (local == null || remote.updatedAt > local.updatedAt) {
+                        try {
+                            ledgerRepository.saveTemplate(remote)
+                            syncedTemplates++
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            recordFailure(e)
+                        }
+                    }
                 }
-            }
-            localTemplates.forEach { local ->
-                if (local.id !in remoteTplIds) {
-                    upsertTemplate(local).getOrThrow()
-                    syncedTemplates++
+                localTemplates.forEach { local ->
+                    val remote = remoteTplById[local.id]
+                    if (remote == null || local.updatedAt > remote.updatedAt) {
+                        upsertTemplate(local, isUpdate = remote != null)
+                            .onSuccess { syncedTemplates++ }
+                            .onFailure { recordFailure(it) }
+                    }
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.LIST, currentPath)
+                recordFailure(e)
             }
 
-            Result.success(CloudSyncResult(pushed, pulled, syncedCats, syncedBudgets, syncedTemplates))
+            Result.success(
+                CloudSyncResult(
+                    pushedExpenses = pushed,
+                    pulledExpenses = pulled,
+                    syncedCategories = syncedCats,
+                    syncedBudgets = syncedBudgets,
+                    syncedTemplates = syncedTemplates,
+                    failedItems = failedItems,
+                    firstErrorMessage = firstError
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

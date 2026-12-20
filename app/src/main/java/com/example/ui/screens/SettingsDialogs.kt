@@ -68,8 +68,8 @@ fun ManageBudgetsDialog(
     budgets: List<BudgetEntity>,
     categories: List<CategoryEntity>,
     initialMonth: YearMonthKey,
-    onSaveBudget: (Int, Int, String?, Long, (Result<BudgetEntity>) -> Unit) -> Unit,
-    onDeleteBudget: (String) -> Unit,
+    onSaveBudget: (Int, Int, String?, Long, (Result<BudgetEntity>) -> Unit, (String, Boolean) -> Unit) -> Unit,
+    onDeleteBudget: (String, (String, Boolean) -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     val mainCategories = remember(categories) {
@@ -78,6 +78,8 @@ fun ManageBudgetsDialog(
     var selectedCategoryId by remember { mutableStateOf<String?>(null) } // null = overall monthly budget
     var amountInput by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
 
     val monthBudgets = remember(budgets, initialMonth) {
         budgets.filter { it.year == initialMonth.year && it.month == initialMonth.month }
@@ -153,20 +155,35 @@ fun ManageBudgetsDialog(
                             errorText = "Enter a valid budget greater than ₹0"
                             return@Button
                         }
-                        onSaveBudget(initialMonth.year, initialMonth.month, selectedCategoryId, paise) { res ->
-                            res.onSuccess {
-                                amountInput = ""
-                                errorText = null
-                            }.onFailure {
-                                errorText = it.message
+                        statusText = null
+                        onSaveBudget(
+                            initialMonth.year,
+                            initialMonth.month,
+                            selectedCategoryId,
+                            paise,
+                            { res ->
+                                res.onSuccess {
+                                    amountInput = ""
+                                    errorText = null
+                                }.onFailure {
+                                    errorText = it.message
+                                }
+                            },
+                            { msg, isErr ->
+                                statusText = msg
+                                statusIsError = isErr
                             }
-                        }
+                        )
                     },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("save_budget_button")
                 ) {
                     Text("Save Budget Limit")
+                }
+
+                statusText?.let { msg ->
+                    DialogStatusBanner(message = msg, isError = statusIsError)
                 }
 
                 if (monthBudgets.isNotEmpty()) {
@@ -191,7 +208,12 @@ fun ManageBudgetsDialog(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
-                            IconButton(onClick = { onDeleteBudget(b.id) }) {
+                            IconButton(onClick = {
+                                onDeleteBudget(b.id) { msg, isErr ->
+                                    statusText = msg
+                                    statusIsError = isErr
+                                }
+                            }) {
                                 Icon(
                                     Icons.Outlined.DeleteOutline,
                                     contentDescription = stringResource(R.string.cd_delete_budget),
@@ -212,10 +234,10 @@ fun ManageBudgetsDialog(
 @Composable
 fun ManageCategoriesDialog(
     categories: List<CategoryEntity>,
-    onAddCategory: (String, String, (Result<CategoryEntity>) -> Unit) -> Unit,
-    onRenameCategory: (String, String, (Result<Unit>) -> Unit) -> Unit,
-    onToggleArchive: (String, Boolean) -> Unit,
-    onDeleteOrArchive: (String) -> Unit,
+    onAddCategory: (String, String, (Result<CategoryEntity>) -> Unit, (String, Boolean) -> Unit) -> Unit,
+    onRenameCategory: (String, String, (Result<Unit>) -> Unit, (String, Boolean) -> Unit) -> Unit,
+    onToggleArchive: (String, Boolean, (String, Boolean) -> Unit) -> Unit,
+    onDeleteOrArchive: (String, (String, Boolean) -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     val customCategories = remember(categories) {
@@ -224,6 +246,8 @@ fun ManageCategoriesDialog(
     var newName by remember { mutableStateOf("") }
     var selectedIcon by remember { mutableStateOf("category") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var editNameInput by remember { mutableStateOf("") }
 
@@ -271,20 +295,33 @@ fun ManageCategoriesDialog(
                 }
                 Button(
                     onClick = {
-                        onAddCategory(newName, selectedIcon) { res ->
-                            res.onSuccess {
-                                newName = ""
-                                errorText = null
-                            }.onFailure {
-                                errorText = it.message
+                        statusText = null
+                        onAddCategory(
+                            newName,
+                            selectedIcon,
+                            { res ->
+                                res.onSuccess {
+                                    newName = ""
+                                    errorText = null
+                                }.onFailure {
+                                    errorText = it.message
+                                }
+                            },
+                            { msg, isErr ->
+                                statusText = msg
+                                statusIsError = isErr
                             }
-                        }
+                        )
                     },
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("add_custom_category_button")
                 ) {
                     Text("Add Category")
+                }
+
+                statusText?.let { msg ->
+                    DialogStatusBanner(message = msg, isError = statusIsError)
                 }
 
                 HorizontalDivider()
@@ -328,7 +365,12 @@ fun ManageCategoriesDialog(
                             }) {
                                 Icon(Icons.Outlined.Edit, contentDescription = "Rename category", modifier = Modifier.size(18.dp))
                             }
-                            IconButton(onClick = { onToggleArchive(cat.id, !cat.isArchived) }) {
+                            IconButton(onClick = {
+                                onToggleArchive(cat.id, !cat.isArchived) { msg, isErr ->
+                                    statusText = msg
+                                    statusIsError = isErr
+                                }
+                            }) {
                                 Icon(
                                     if (cat.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
                                     contentDescription = stringResource(
@@ -337,7 +379,12 @@ fun ManageCategoriesDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            IconButton(onClick = { onDeleteOrArchive(cat.id) }) {
+                            IconButton(onClick = {
+                                onDeleteOrArchive(cat.id) { msg, isErr ->
+                                    statusText = msg
+                                    statusIsError = isErr
+                                }
+                            }) {
                                 Icon(
                                     Icons.Outlined.DeleteOutline,
                                     contentDescription = "Delete category",
@@ -370,9 +417,17 @@ fun ManageCategoriesDialog(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onRenameCategory(cat.id, editNameInput) { res ->
-                        if (res.isSuccess) editingCategory = null
-                    }
+                    onRenameCategory(
+                        cat.id,
+                        editNameInput,
+                        { res ->
+                            if (res.isSuccess) editingCategory = null
+                        },
+                        { msg, isErr ->
+                            statusText = msg
+                            statusIsError = isErr
+                        }
+                    )
                 }) { Text("Save") }
             },
             dismissButton = {
@@ -387,8 +442,8 @@ fun ManageCategoriesDialog(
 fun ManageTemplatesDialog(
     templates: List<ExpenseTemplateEntity>,
     categories: List<CategoryEntity>,
-    onSaveTemplate: (ExpenseTemplateEntity) -> Unit,
-    onDeleteTemplate: (String) -> Unit,
+    onSaveTemplate: (ExpenseTemplateEntity, (String, Boolean) -> Unit) -> Unit,
+    onDeleteTemplate: (String, (String, Boolean) -> Unit) -> Unit,
     onDismiss: () -> Unit
 ) {
     val mainCats = remember(categories) {
@@ -402,6 +457,8 @@ fun ManageTemplatesDialog(
     var toLoc by remember { mutableStateOf("") }
     var paymentMethod by remember { mutableStateOf("Cash") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
 
     val subCats = remember(categories, catId) {
         categories.filter { it.parentCategoryId == catId && !it.isArchived }
@@ -501,6 +558,8 @@ fun ManageTemplatesDialog(
                             errorText = "Enter a valid default amount > ₹0"
                             return@Button
                         }
+                        val now = System.currentTimeMillis()
+                        statusText = null
                         onSaveTemplate(
                             ExpenseTemplateEntity(
                                 id = UUID.randomUUID().toString(),
@@ -511,18 +570,28 @@ fun ManageTemplatesDialog(
                                 paymentMethod = paymentMethod,
                                 startingLocation = if (catId == DefaultCategories.TRANSPORT) fromLoc.trim().takeIf { it.isNotEmpty() } else null,
                                 destination = if (catId == DefaultCategories.TRANSPORT) toLoc.trim().takeIf { it.isNotEmpty() } else null,
-                                createdAt = System.currentTimeMillis()
+                                createdAt = now,
+                                updatedAt = now
                             )
-                        )
-                        name = ""
-                        amountInput = ""
-                        fromLoc = ""
-                        toLoc = ""
-                        errorText = null
+                        ) { msg, isErr ->
+                            statusText = msg
+                            statusIsError = isErr
+                            if (!isErr) {
+                                name = ""
+                                amountInput = ""
+                                fromLoc = ""
+                                toLoc = ""
+                                errorText = null
+                            }
+                        }
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Save Template")
+                }
+
+                statusText?.let { msg ->
+                    DialogStatusBanner(message = msg, isError = statusIsError)
                 }
 
                 if (templates.isNotEmpty()) {
@@ -543,7 +612,12 @@ fun ManageTemplatesDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = { onDeleteTemplate(tpl.id) }) {
+                            IconButton(onClick = {
+                                onDeleteTemplate(tpl.id) { msg, isErr ->
+                                    statusText = msg
+                                    statusIsError = isErr
+                                }
+                            }) {
                                 Icon(
                                     Icons.Outlined.DeleteOutline,
                                     contentDescription = stringResource(R.string.cd_delete_template),
@@ -643,6 +717,35 @@ fun RestoreBackupDialog(
             dismissButton = {
                 TextButton(onClick = onDismiss) { Text("Cancel") }
             }
+        )
+    }
+}
+
+@Composable
+private fun DialogStatusBanner(
+    message: String,
+    isError: Boolean
+) {
+    Surface(
+        color = if (isError) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("dialog_status_banner")
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            },
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
     }
 }

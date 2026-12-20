@@ -71,9 +71,9 @@ fun AuthScreen(
     }
 
     val badgeBrush = if (isDark) {
-        Brush.linearGradient(listOf(Color(0xFF312E81), Color(0xFF4F46E5)))
+        Brush.linearGradient(listOf(Color(0xFF0E3830), Color(0xFF146B5B)))
     } else {
-        Brush.linearGradient(listOf(Color(0xFF3730A3), Color(0xFF6366F1)))
+        Brush.linearGradient(listOf(Color(0xFF0F5447), Color(0xFF16A085)))
     }
 
     Box(

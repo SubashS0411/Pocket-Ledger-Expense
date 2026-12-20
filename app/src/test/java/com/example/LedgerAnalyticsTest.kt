@@ -138,4 +138,74 @@ class LedgerAnalyticsTest {
         // CategoryType constant sanity
         assertEquals("MAIN", CategoryType.MAIN)
     }
+
+    @Test
+    fun `dashboard calculates yesterday total and delta accurately`() {
+        val now = epochAt(2026, 12, 20, 18, 0)
+        val expenses = listOf(
+            makeExpense("today", 4500L, DefaultCategories.FOOD, epochAt(2026, 12, 20, 9, 0)),
+            makeExpense("yest", 7000L, DefaultCategories.TRANSPORT, epochAt(2026, 12, 19, 17, 0))
+        )
+        val summary = LedgerAnalyticsCalculator.buildDashboardSummary(
+            expenses = expenses,
+            categoriesById = categoriesById,
+            budgets = emptyList(),
+            nowMillis = now,
+            timeZone = ist
+        )
+        assertEquals(4500L, summary.todayPaise)
+        assertEquals(7000L, summary.yesterdayPaise)
+        assertEquals(-2500L, summary.todayVsYesterdayDeltaPaise)
+    }
+
+    @Test
+    fun `bus and food summaries compute counts averages and top routes accurately`() {
+        val expenses = listOf(
+            ExpenseEntity(
+                id = "b1", amountPaise = 1500L, categoryId = DefaultCategories.TRANSPORT,
+                subcategoryId = DefaultCategories.MORNING_BUS, spentAtEpochMillis = epochAt(2026, 12, 1, 8, 0),
+                timeZoneId = ist.id, createdAtEpochMillis = 0L, updatedAtEpochMillis = 0L,
+                startingLocation = "Home", destination = "College"
+            ),
+            ExpenseEntity(
+                id = "b2", amountPaise = 2000L, categoryId = DefaultCategories.TRANSPORT,
+                subcategoryId = DefaultCategories.EVENING_BUS, spentAtEpochMillis = epochAt(2026, 12, 1, 17, 0),
+                timeZoneId = ist.id, createdAtEpochMillis = 0L, updatedAtEpochMillis = 0L,
+                startingLocation = "College", destination = "Home"
+            ),
+            ExpenseEntity(
+                id = "b3", amountPaise = 1500L, categoryId = DefaultCategories.TRANSPORT,
+                subcategoryId = DefaultCategories.MORNING_BUS, spentAtEpochMillis = epochAt(2026, 12, 2, 8, 0),
+                timeZoneId = ist.id, createdAtEpochMillis = 0L, updatedAtEpochMillis = 0L,
+                startingLocation = "Home", destination = "College"
+            ),
+            ExpenseEntity(
+                id = "f1", amountPaise = 4000L, categoryId = DefaultCategories.FOOD,
+                subcategoryId = DefaultCategories.BREAKFAST, spentAtEpochMillis = epochAt(2026, 12, 2, 9, 0),
+                timeZoneId = ist.id, createdAtEpochMillis = 0L, updatedAtEpochMillis = 0L
+            ),
+            ExpenseEntity(
+                id = "f2", amountPaise = 8000L, categoryId = DefaultCategories.FOOD,
+                subcategoryId = DefaultCategories.LUNCH, spentAtEpochMillis = epochAt(2026, 12, 2, 13, 0),
+                timeZoneId = ist.id, createdAtEpochMillis = 0L, updatedAtEpochMillis = 0L
+            )
+        )
+
+        val bus = LedgerAnalyticsCalculator.buildBusSummary(expenses)
+        assertEquals(3, bus.totalTrips)
+        assertEquals(5000L, bus.totalPaise)
+        assertEquals(1666L, bus.averageFarePaise)
+        assertEquals(2, bus.morningBusCount)
+        assertEquals(1, bus.eveningBusCount)
+        assertEquals("Home → College", bus.topRoutes.first().routeLabel)
+        assertEquals(2, bus.topRoutes.first().count)
+
+        val food = LedgerAnalyticsCalculator.buildFoodSummary(expenses)
+        assertEquals(2, food.totalMeals)
+        assertEquals(12000L, food.totalPaise)
+        assertEquals(6000L, food.averageMealPaise)
+        assertEquals(4000L, food.meals.first { it.subcategoryId == DefaultCategories.BREAKFAST }.totalPaise)
+        assertEquals(8000L, food.meals.first { it.subcategoryId == DefaultCategories.LUNCH }.totalPaise)
+    }
 }
+

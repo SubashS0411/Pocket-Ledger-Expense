@@ -45,5 +45,9 @@ data class ExpenseEntity(
     val journeyType: String? = null,
     val arrivalAtEpochMillis: Long? = null,
     val startingLocation: String? = null,
-    val destination: String? = null
+    val destination: String? = null,
+    val currencyCode: String = "INR",
+    val categoryNameSnapshot: String? = null,
+    val subcategoryNameSnapshot: String? = null,
+    val createdFromTemplate: Boolean = false
 )

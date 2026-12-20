@@ -17,8 +17,11 @@ data class ExpenseCloudDoc(
     @DocumentId val id: String = "",
     val userId: String = "",
     val amountPaise: Long = 0L,
+    val currencyCode: String = "INR",
     val categoryId: String = "",
+    val categoryNameSnapshot: String? = null,
     val subcategoryId: String? = null,
+    val subcategoryNameSnapshot: String? = null,
     val spentAtEpochMillis: Long = 0L,
     val timeZoneId: String = "Asia/Kolkata",
     val createdAtEpochMillis: Long = 0L,
@@ -29,6 +32,7 @@ data class ExpenseCloudDoc(
     val arrivalAtEpochMillis: Long? = null,
     val startingLocation: String? = null,
     val destination: String? = null,
+    val createdFromTemplate: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -46,7 +50,11 @@ data class ExpenseCloudDoc(
         journeyType = journeyType,
         arrivalAtEpochMillis = arrivalAtEpochMillis,
         startingLocation = startingLocation,
-        destination = destination
+        destination = destination,
+        currencyCode = currencyCode.ifBlank { "INR" },
+        categoryNameSnapshot = categoryNameSnapshot,
+        subcategoryNameSnapshot = subcategoryNameSnapshot,
+        createdFromTemplate = createdFromTemplate
     )
 }
 
@@ -83,6 +91,7 @@ data class BudgetCloudDoc(
     val categoryId: String? = null,
     val year: Int = 2026,
     val month: Int = 1,
+    val periodId: String = "",
     val budgetAmountPaise: Long = 0L,
     val createdAtEpochMillis: Long = 0L,
     val updatedAtEpochMillis: Long = 0L,
@@ -96,7 +105,8 @@ data class BudgetCloudDoc(
         month = month,
         budgetAmountPaise = budgetAmountPaise,
         createdAt = createdAtEpochMillis,
-        updatedAt = updatedAtEpochMillis
+        updatedAt = updatedAtEpochMillis,
+        periodId = periodId.ifBlank { BudgetEntity.formatPeriodId(year, month) }
     )
 }
 
@@ -113,6 +123,7 @@ data class TemplateCloudDoc(
     val startingLocation: String? = null,
     val destination: String? = null,
     val createdAtEpochMillis: Long = 0L,
+    val updatedAtEpochMillis: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -125,6 +136,7 @@ data class TemplateCloudDoc(
         paymentMethod = paymentMethod,
         startingLocation = startingLocation,
         destination = destination,
-        createdAt = createdAtEpochMillis
+        createdAt = createdAtEpochMillis,
+        updatedAt = if (updatedAtEpochMillis > 0L) updatedAtEpochMillis else createdAtEpochMillis
     )
 }

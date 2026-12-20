@@ -28,7 +28,9 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Cancel
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.DirectionsBus
 import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,7 +53,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.BusCommuteSummary
 import com.example.domain.DateTimeUtils
+import com.example.domain.FoodSpendingSummary
 import com.example.domain.MoneyUtils
 import com.example.domain.ReportsSummary
 import com.example.domain.YearMonthKey
@@ -504,6 +508,20 @@ fun ReportsScreen(
                     }
                 }
             }
+
+            // Bus Commute Analytics
+            if (summary.busSummary.totalTrips > 0) {
+                item {
+                    BusCommuteAnalyticsCard(bus = summary.busSummary)
+                }
+            }
+
+            // Food Spending Analytics
+            if (summary.foodSummary.totalMeals > 0) {
+                item {
+                    FoodSpendingAnalyticsCard(food = summary.foodSummary)
+                }
+            }
         }
     }
 }
@@ -734,3 +752,187 @@ private fun HealthCheckPill(label: String, passed: Boolean) {
     }
 }
 
+@Composable
+private fun BusCommuteAnalyticsCard(bus: BusCommuteSummary) {
+    val semantic = LocalLedgerColors.current
+    LedgerCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("reports_bus_card")
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(semantic.transportBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DirectionsBus,
+                            contentDescription = null,
+                            tint = semantic.transportFg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("Bus & Commute", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "${bus.totalTrips} trip${if (bus.totalTrips == 1) "" else "s"} · Avg ${MoneyUtils.formatInr(bus.averageFarePaise, includeDecimals = false)}/trip",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = MoneyUtils.formatInr(bus.totalPaise, includeDecimals = false),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CompactStatTile("Morning", bus.morningBusCount, bus.morningBusPaise, Modifier.weight(1f))
+                CompactStatTile("Evening", bus.eveningBusCount, bus.eveningBusPaise, Modifier.weight(1f))
+                CompactStatTile("Other", bus.otherTravelCount, bus.otherTravelPaise, Modifier.weight(1f))
+            }
+            if (bus.topRoutes.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Frequent Routes",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    bus.topRoutes.forEach { route ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "${route.routeLabel} (${route.count}×)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                MoneyUtils.formatInr(route.totalPaise, includeDecimals = false),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = semantic.transportFg
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoodSpendingAnalyticsCard(food: FoodSpendingSummary) {
+    val semantic = LocalLedgerColors.current
+    LedgerCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("reports_food_card")
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(semantic.foodBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Restaurant,
+                            contentDescription = null,
+                            tint = semantic.foodFg,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("Food & Meals", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "${food.totalMeals} meal${if (food.totalMeals == 1) "" else "s"} · Avg ${MoneyUtils.formatInr(food.averageMealPaise, includeDecimals = false)}/meal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Text(
+                    text = MoneyUtils.formatInr(food.totalPaise, includeDecimals = false),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                food.meals.chunked(2).forEach { pair ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { meal ->
+                            CompactStatTile(meal.label, meal.count, meal.totalPaise, Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactStatTile(
+    label: String,
+    count: Int,
+    totalPaise: Long,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = MoneyUtils.formatInr(totalPaise, includeDecimals = false),
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "$count×",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}

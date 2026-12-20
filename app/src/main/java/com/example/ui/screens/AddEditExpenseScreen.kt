@@ -112,7 +112,11 @@ fun AddEditExpenseScreen(
     existingExpense: ExpenseEntity? = null,
     initialTemplate: ExpenseTemplateEntity? = null,
     initialFoodSubcategoryId: String? = null,
+    initialCategoryId: String? = null,
+    initialSubcategoryId: String? = null,
     categorizeState: CategorizeUiState = CategorizeUiState.Idle,
+    externalError: String? = null,
+    isSaving: Boolean = false,
     onSmartCategorize: (String) -> Unit = {},
     onResetCategorize: () -> Unit = {},
     onSave: (ExpenseEntity, Boolean) -> Unit,
@@ -149,21 +153,23 @@ fun AddEditExpenseScreen(
             }
         )
     }
-    var selectedMainCategoryId by remember(existingExpense, initialTemplate, initialFoodSubcategoryId) {
+    var selectedMainCategoryId by remember(existingExpense, initialTemplate, initialFoodSubcategoryId, initialCategoryId) {
         mutableStateOf(
             when {
                 existingExpense != null -> existingExpense.categoryId
                 initialTemplate != null -> initialTemplate.categoryId
+                initialCategoryId != null -> initialCategoryId
                 initialFoodSubcategoryId != null -> DefaultCategories.FOOD
                 else -> DefaultCategories.FOOD
             }
         )
     }
-    var selectedSubcategoryId by remember(existingExpense, initialTemplate, initialFoodSubcategoryId) {
+    var selectedSubcategoryId by remember(existingExpense, initialTemplate, initialFoodSubcategoryId, initialSubcategoryId) {
         mutableStateOf(
             when {
                 existingExpense != null -> existingExpense.subcategoryId
                 initialTemplate != null -> initialTemplate.subcategoryId
+                initialSubcategoryId != null -> initialSubcategoryId
                 initialFoodSubcategoryId != null -> initialFoodSubcategoryId
                 else -> DefaultCategories.BREAKFAST
             }
@@ -280,7 +286,11 @@ fun AddEditExpenseScreen(
             journeyType = if (isTransport) journeyType.trim().takeIf { it.isNotEmpty() } else null,
             arrivalAtEpochMillis = validArrival,
             startingLocation = if (isTransport) startingLocation.trim().takeIf { it.isNotEmpty() } else null,
-            destination = if (isTransport) destination.trim().takeIf { it.isNotEmpty() } else null
+            destination = if (isTransport) destination.trim().takeIf { it.isNotEmpty() } else null,
+            currencyCode = existingExpense?.currencyCode?.ifBlank { "INR" } ?: "INR",
+            categoryNameSnapshot = categoriesById[selectedMainCategoryId]?.name ?: existingExpense?.categoryNameSnapshot,
+            subcategoryNameSnapshot = selectedSubcategoryId?.let { categoriesById[it]?.name } ?: existingExpense?.subcategoryNameSnapshot,
+            createdFromTemplate = existingExpense?.createdFromTemplate ?: (initialTemplate != null)
         )
         onSave(entity, existingExpense != null)
     }
@@ -401,7 +411,9 @@ fun AddEditExpenseScreen(
                                     innerTextField()
                                 }
                             },
-                            modifier = Modifier.testTag("expense_amount_input")
+                            modifier = Modifier
+                                .widthIn(min = 120.dp)
+                                .testTag("expense_amount_input")
                         )
                     }
                     amountError?.let {
@@ -980,9 +992,27 @@ fun AddEditExpenseScreen(
                     }
                 }
 
+                externalError?.let { msg ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("save_expense_error_banner")
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+
                 // Primary Save Button
                 Button(
                     onClick = { validateAndSave() },
+                    enabled = !isSaving,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(54.dp)
@@ -990,8 +1020,20 @@ fun AddEditExpenseScreen(
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(vertical = 14.dp)
                 ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Text(
-                        text = if (existingExpense != null) "Update Expense" else "Save Expense",
+                        text = when {
+                            isSaving -> "Saving..."
+                            existingExpense != null -> "Update Expense"
+                            else -> "Save Expense"
+                        },
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
                     )
                 }

@@ -65,13 +65,13 @@ fun LedgerCard(
     content: @Composable () -> Unit
 ) {
     val isDark = LocalLedgerColors.current.isDark
-    val effectiveBorder = borderColor ?: if (isDark) MaterialTheme.colorScheme.outline else Color(0xFFECEFF4)
+    val effectiveBorder = borderColor ?: MaterialTheme.colorScheme.outline
     val shadowMod = if (!isDark && containerColor == MaterialTheme.colorScheme.surface) {
         Modifier.shadow(
-            elevation = 8.dp,
+            elevation = 6.dp,
             shape = RoundedCornerShape(20.dp),
-            ambientColor = Color(0x140F172A),
-            spotColor = Color(0x120F172A)
+            ambientColor = Color(0x10192923),
+            spotColor = Color(0x0E192923)
         )
     } else {
         Modifier
@@ -181,7 +181,7 @@ fun ExpenseListItem(
 ) {
     val mainCat = categoriesById[expense.categoryId]
     val subCat = expense.subcategoryId?.let { categoriesById[it] }
-    val title = subCat?.name ?: mainCat?.name ?: "Expense"
+    val title = subCat?.name ?: expense.subcategoryNameSnapshot ?: mainCat?.name ?: expense.categoryNameSnapshot ?: "Expense"
     val tz = TimeZone.getTimeZone(expense.timeZoneId.ifBlank { DateTimeUtils.currentTimeZoneId() })
     val timeText = if (showDate) {
         "${DateTimeUtils.formatShortDate(expense.spentAtEpochMillis, tz)} · ${DateTimeUtils.formatTime(expense.spentAtEpochMillis, tz)}"
@@ -274,7 +274,7 @@ fun ExpenseListItem(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = mainCat?.name ?: "Expense",
+                text = mainCat?.name ?: expense.categoryNameSnapshot ?: "Expense",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

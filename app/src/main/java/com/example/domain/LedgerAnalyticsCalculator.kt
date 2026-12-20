@@ -3,6 +3,7 @@ package com.example.domain
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.ExpenseEntity
+import com.example.data.local.seed.DefaultCategories
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -36,13 +37,50 @@ data class BudgetStatus(
     val utilizationPercent: Float
 )
 
+data class RouteFrequency(
+    val routeLabel: String,
+    val count: Int,
+    val totalPaise: Long
+)
+
+data class BusCommuteSummary(
+    val totalTrips: Int,
+    val totalPaise: Long,
+    val averageFarePaise: Long,
+    val morningBusCount: Int,
+    val morningBusPaise: Long,
+    val eveningBusCount: Int,
+    val eveningBusPaise: Long,
+    val otherTravelCount: Int,
+    val otherTravelPaise: Long,
+    val topRoutes: List<RouteFrequency>
+)
+
+data class MealBreakdown(
+    val subcategoryId: String,
+    val label: String,
+    val count: Int,
+    val totalPaise: Long
+)
+
+data class FoodSpendingSummary(
+    val totalMeals: Int,
+    val totalPaise: Long,
+    val averageMealPaise: Long,
+    val meals: List<MealBreakdown>
+)
+
 data class DashboardSummary(
     val todayPaise: Long,
+    val yesterdayPaise: Long,
     val weekPaise: Long,
     val monthPaise: Long,
     val categoryTotalsMonth: List<CategoryTotal>,
     val overallBudgetStatus: BudgetStatus?
-)
+) {
+    val todayVsYesterdayDeltaPaise: Long
+        get() = todayPaise - yesterdayPaise
+}
 
 data class ReportsSummary(
     val selectedMonth: YearMonthKey,
@@ -55,12 +93,14 @@ data class ReportsSummary(
     val dailyTimeline: List<TimelineBucket>,
     val weeklyTimeline: List<TimelineBucket>,
     val monthlyTimeline: List<TimelineBucket>,
-    val budgetStatuses: List<BudgetStatus>
+    val budgetStatuses: List<BudgetStatus>,
+    val busSummary: BusCommuteSummary,
+    val foodSummary: FoodSpendingSummary
 )
 
 /**
  * Pure domain calculators for dashboard totals, analytics timelines, category aggregation,
- * and budget utilization. Uses exact integer paise math throughout.
+ * bus commute & food breakdowns, and budget utilization. Uses exact integer paise math.
  */
 object LedgerAnalyticsCalculator {
 
@@ -106,9 +146,10 @@ object LedgerAnalyticsCalculator {
                 val cat = categoriesById[catId]
                 val sum = list.sumOf { it.amountPaise }
                 val pct = if (grandTotal > 0L) (sum.toDouble() / grandTotal.toDouble() * 100.0).toFloat() else 0f
+                val fallbackName = list.firstNotNullOfOrNull { it.categoryNameSnapshot } ?: "Other"
                 CategoryTotal(
                     categoryId = catId,
-                    categoryName = cat?.name ?: "Other",
+                    categoryName = cat?.name ?: fallbackName,
                     icon = cat?.icon ?: "category",
                     totalPaise = sum,
                     percentage = pct,
@@ -116,6 +157,71 @@ object LedgerAnalyticsCalculator {
                 )
             }
             .sortedByDescending { it.totalPaise }
+    }
+
+    fun buildBusSummary(monthExpenses: List<ExpenseEntity>): BusCommuteSummary {
+        val transport = monthExpenses.filter { it.categoryId == DefaultCategories.TRANSPORT }
+        val totalPaise = transport.sumOf { it.amountPaise }
+        val morning = transport.filter { it.subcategoryId == DefaultCategories.MORNING_BUS }
+        val evening = transport.filter { it.subcategoryId == DefaultCategories.EVENING_BUS }
+        val other = transport.filter {
+            it.subcategoryId != DefaultCategories.MORNING_BUS &&
+                it.subcategoryId != DefaultCategories.EVENING_BUS
+        }
+        val topRoutes = transport
+            .mapNotNull { exp ->
+                val from = exp.startingLocation?.trim().orEmpty()
+                val to = exp.destination?.trim().orEmpty()
+                when {
+                    from.isNotEmpty() && to.isNotEmpty() -> "$from → $to" to exp.amountPaise
+                    else -> null
+                }
+            }
+            .groupBy({ it.first }, { it.second })
+            .map { (route, fares) ->
+                RouteFrequency(routeLabel = route, count = fares.size, totalPaise = fares.sum())
+            }
+            .sortedByDescending { it.count }
+            .take(3)
+
+        return BusCommuteSummary(
+            totalTrips = transport.size,
+            totalPaise = totalPaise,
+            averageFarePaise = if (transport.isNotEmpty()) totalPaise / transport.size else 0L,
+            morningBusCount = morning.size,
+            morningBusPaise = morning.sumOf { it.amountPaise },
+            eveningBusCount = evening.size,
+            eveningBusPaise = evening.sumOf { it.amountPaise },
+            otherTravelCount = other.size,
+            otherTravelPaise = other.sumOf { it.amountPaise },
+            topRoutes = topRoutes
+        )
+    }
+
+    fun buildFoodSummary(monthExpenses: List<ExpenseEntity>): FoodSpendingSummary {
+        val food = monthExpenses.filter { it.categoryId == DefaultCategories.FOOD }
+        val totalPaise = food.sumOf { it.amountPaise }
+        val mealDefs = listOf(
+            DefaultCategories.BREAKFAST to "Breakfast",
+            DefaultCategories.LUNCH to "Lunch",
+            DefaultCategories.SNACKS to "Snacks",
+            DefaultCategories.DINNER to "Dinner"
+        )
+        val breakdowns = mealDefs.map { (subId, label) ->
+            val items = food.filter { it.subcategoryId == subId }
+            MealBreakdown(
+                subcategoryId = subId,
+                label = label,
+                count = items.size,
+                totalPaise = items.sumOf { it.amountPaise }
+            )
+        }
+        return FoodSpendingSummary(
+            totalMeals = food.size,
+            totalPaise = totalPaise,
+            averageMealPaise = if (food.isNotEmpty()) totalPaise / food.size else 0L,
+            meals = breakdowns
+        )
     }
 
     fun buildDashboardSummary(
@@ -128,6 +234,11 @@ object LedgerAnalyticsCalculator {
         val todayKey = DateTimeUtils.dayKeyOf(nowMillis, timeZone)
         val todayStart = DateTimeUtils.startOfDayMillis(todayKey, timeZone)
         val todayEnd = DateTimeUtils.endOfDayExclusiveMillis(todayKey, timeZone)
+
+        val yesterdayStart = Calendar.getInstance(timeZone).apply {
+            timeInMillis = todayStart
+            add(Calendar.DAY_OF_MONTH, -1)
+        }.timeInMillis
 
         val (weekStart, weekEnd) = DateTimeUtils.weekRangeMillis(nowMillis, timeZone)
         val currentMonth = DateTimeUtils.yearMonthOf(nowMillis, timeZone)
@@ -142,6 +253,7 @@ object LedgerAnalyticsCalculator {
 
         return DashboardSummary(
             todayPaise = totalInRange(expenses, todayStart, todayEnd),
+            yesterdayPaise = totalInRange(expenses, yesterdayStart, todayStart),
             weekPaise = totalInRange(expenses, weekStart, weekEnd),
             monthPaise = monthTotal,
             categoryTotalsMonth = aggregateByMainCategory(monthExpenses, categoriesById),
@@ -169,7 +281,6 @@ object LedgerAnalyticsCalculator {
 
         val categoryTotals = aggregateByMainCategory(monthExpenses, categoriesById)
 
-        // Daily average: divide by elapsed days if viewing current month, else total days in that month.
         val currentYm = DateTimeUtils.yearMonthOf(nowMillis, timeZone)
         val divisorDays = when {
             selectedMonth == currentYm -> DateTimeUtils.toCalendar(nowMillis, timeZone)
@@ -189,7 +300,6 @@ object LedgerAnalyticsCalculator {
             }
         val highestDay = daySummaries.maxByOrNull { it.totalPaise }
 
-        // Daily timeline (last 7 days ending at today if current month, else last 7 days of selected month)
         val dailyAnchor = if (selectedMonth == currentYm) {
             DateTimeUtils.startOfDayMillis(nowMillis, timeZone)
         } else {
@@ -214,7 +324,6 @@ object LedgerAnalyticsCalculator {
             )
         }
 
-        // Weekly timeline (last 4 weeks relative to anchor)
         val (anchorWeekStart, _) = DateTimeUtils.weekRangeMillis(dailyAnchor, timeZone)
         val weeklyTimeline = (3 downTo 0).map { weeksAgo ->
             val cal = Calendar.getInstance(timeZone).apply {
@@ -232,7 +341,6 @@ object LedgerAnalyticsCalculator {
             )
         }
 
-        // Monthly timeline (6 months ending at selectedMonth)
         val monthlySequence = mutableListOf<YearMonthKey>()
         var cursor = selectedMonth
         repeat(6) {
@@ -257,7 +365,6 @@ object LedgerAnalyticsCalculator {
             )
         }
 
-        // Budgets for selectedMonth
         val spentByCategory = monthExpenses.groupBy { it.categoryId }.mapValues { (_, list) -> list.sumOf { it.amountPaise } }
         val budgetStatuses = budgets
             .filter { it.year == selectedMonth.year && it.month == selectedMonth.month }
@@ -283,7 +390,9 @@ object LedgerAnalyticsCalculator {
             dailyTimeline = dailyTimeline,
             weeklyTimeline = weeklyTimeline,
             monthlyTimeline = monthlyTimeline,
-            budgetStatuses = budgetStatuses
+            budgetStatuses = budgetStatuses,
+            busSummary = buildBusSummary(monthExpenses),
+            foodSummary = buildFoodSummary(monthExpenses)
         )
     }
 }

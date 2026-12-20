@@ -3,6 +3,7 @@ package com.example.data.local.entity
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.Locale
 
 @Entity(
     tableName = "budgets",
@@ -18,5 +19,11 @@ data class BudgetEntity(
     val month: Int,
     val budgetAmountPaise: Long,
     val createdAt: Long,
-    val updatedAt: Long
-)
+    val updatedAt: Long,
+    val periodId: String = formatPeriodId(year, month)
+) {
+    companion object {
+        fun formatPeriodId(year: Int, month: Int): String =
+            String.format(Locale.US, "%04d-%02d", year, month)
+    }
+}

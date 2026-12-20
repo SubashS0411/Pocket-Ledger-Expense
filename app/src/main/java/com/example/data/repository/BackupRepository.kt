@@ -54,11 +54,12 @@ data class RestoreResult(
 class BackupRepository(private val database: PocketLedgerDatabase) {
 
     companion object {
-        const val CURRENT_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 2
         private val CSV_HEADER = listOf(
-            "id", "date", "time", "timezone", "amount_inr", "amount_paise",
+            "id", "date", "time", "timezone", "currency", "amount_inr", "amount_paise",
             "category", "subcategory", "payment_method", "description",
-            "journey_type", "starting_location", "destination", "arrival_time"
+            "journey_type", "starting_location", "destination", "arrival_time",
+            "created_from_template"
         ).joinToString(",")
     }
 
@@ -77,16 +78,18 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 dateStr,
                 timeStr,
                 e.timeZoneId,
+                e.currencyCode.ifBlank { "INR" },
                 MoneyUtils.paiseToPlainInput(e.amountPaise),
                 e.amountPaise.toString(),
-                categories[e.categoryId]?.name ?: e.categoryId,
-                e.subcategoryId?.let { categories[it]?.name ?: it }.orEmpty(),
+                categories[e.categoryId]?.name ?: e.categoryNameSnapshot ?: e.categoryId,
+                e.subcategoryId?.let { categories[it]?.name } ?: e.subcategoryNameSnapshot.orEmpty(),
                 e.paymentMethod.orEmpty(),
                 e.description.orEmpty(),
                 e.journeyType.orEmpty(),
                 e.startingLocation.orEmpty(),
                 e.destination.orEmpty(),
-                arrivalStr
+                arrivalStr,
+                e.createdFromTemplate.toString()
             ).joinToString(",") { escapeCsv(it) }
             sb.appendLine(row)
         }
@@ -135,8 +138,11 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 put(JSONObject().apply {
                     put("id", e.id)
                     put("amountPaise", e.amountPaise)
+                    put("currencyCode", e.currencyCode.ifBlank { "INR" })
                     put("categoryId", e.categoryId)
+                    putNullable("categoryNameSnapshot", e.categoryNameSnapshot)
                     putNullable("subcategoryId", e.subcategoryId)
+                    putNullable("subcategoryNameSnapshot", e.subcategoryNameSnapshot)
                     put("spentAtEpochMillis", e.spentAtEpochMillis)
                     put("timeZoneId", e.timeZoneId)
                     put("createdAtEpochMillis", e.createdAtEpochMillis)
@@ -147,6 +153,7 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     putNullableLong("arrivalAtEpochMillis", e.arrivalAtEpochMillis)
                     putNullable("startingLocation", e.startingLocation)
                     putNullable("destination", e.destination)
+                    put("createdFromTemplate", e.createdFromTemplate)
                 })
             }
         })
@@ -158,6 +165,7 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     putNullable("categoryId", b.categoryId)
                     put("year", b.year)
                     put("month", b.month)
+                    put("periodId", b.periodId.ifBlank { BudgetEntity.formatPeriodId(b.year, b.month) })
                     put("budgetAmountPaise", b.budgetAmountPaise)
                     put("createdAt", b.createdAt)
                     put("updatedAt", b.updatedAt)
@@ -177,6 +185,7 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     putNullable("startingLocation", t.startingLocation)
                     putNullable("destination", t.destination)
                     put("createdAt", t.createdAt)
+                    put("updatedAt", t.updatedAt.coerceAtLeast(t.createdAt))
                 })
             }
         })
@@ -244,7 +253,11 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     journeyType = obj.optNullableString("journeyType"),
                     arrivalAtEpochMillis = obj.optNullableLong("arrivalAtEpochMillis"),
                     startingLocation = obj.optNullableString("startingLocation"),
-                    destination = obj.optNullableString("destination")
+                    destination = obj.optNullableString("destination"),
+                    currencyCode = obj.optString("currencyCode", "INR").ifBlank { "INR" },
+                    categoryNameSnapshot = obj.optNullableString("categoryNameSnapshot"),
+                    subcategoryNameSnapshot = obj.optNullableString("subcategoryNameSnapshot"),
+                    createdFromTemplate = obj.optBoolean("createdFromTemplate", false)
                 )
             }
 
@@ -258,6 +271,7 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 require(id.isNotEmpty() && amountPaise > 0L && month in 1..12 && year in 2000..2100) {
                     "Invalid budget entry at index $idx."
                 }
+                val periodId = obj.optNullableString("periodId") ?: BudgetEntity.formatPeriodId(year, month)
                 BudgetEntity(
                     id = id,
                     categoryId = obj.optNullableString("categoryId"),
@@ -265,7 +279,8 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     month = month,
                     budgetAmountPaise = amountPaise,
                     createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-                    updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                    updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                    periodId = periodId
                 )
             }
 
@@ -279,6 +294,8 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 require(id.isNotEmpty() && name.isNotEmpty() && amountPaise > 0L && categoryId in knownCategoryIds) {
                     "Invalid template entry at index $idx."
                 }
+                val created = obj.optLong("createdAt", System.currentTimeMillis())
+                val updated = obj.optLong("updatedAt", created)
                 ExpenseTemplateEntity(
                     id = id,
                     templateName = name,
@@ -288,7 +305,8 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     paymentMethod = obj.optNullableString("paymentMethod"),
                     startingLocation = obj.optNullableString("startingLocation"),
                     destination = obj.optNullableString("destination"),
-                    createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    createdAt = created,
+                    updatedAt = updated.coerceAtLeast(created)
                 )
             }
 
