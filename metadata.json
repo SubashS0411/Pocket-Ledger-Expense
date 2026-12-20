@@ -1,0 +1,6 @@
+{
+  "name": "Pocket Ledger",
+  "description": "Offline-first personal expense tracker for college students in India with INR paise precision, Room storage, budgets, templates, analytics, and CSV/JSON backup.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

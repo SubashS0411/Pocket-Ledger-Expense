@@ -1,0 +1,648 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.local.entity.BudgetEntity
+import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CategoryType
+import com.example.data.local.entity.ExpenseTemplateEntity
+import com.example.data.local.seed.DefaultCategories
+import com.example.data.repository.RestoreMode
+import com.example.data.repository.RestorePreview
+import com.example.domain.DateTimeUtils
+import com.example.domain.MoneyUtils
+import com.example.domain.YearMonthKey
+import com.example.ui.components.CategoryIcons
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import java.util.UUID
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ManageBudgetsDialog(
+    budgets: List<BudgetEntity>,
+    categories: List<CategoryEntity>,
+    initialMonth: YearMonthKey,
+    onSaveBudget: (Int, Int, String?, Long, (Result<BudgetEntity>) -> Unit) -> Unit,
+    onDeleteBudget: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val mainCategories = remember(categories) {
+        categories.filter { it.categoryType == CategoryType.MAIN && !it.isArchived }
+    }
+    var selectedCategoryId by remember { mutableStateOf<String?>(null) } // null = overall monthly budget
+    var amountInput by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val monthBudgets = remember(budgets, initialMonth) {
+        budgets.filter { it.year == initialMonth.year && it.month == initialMonth.month }
+            .sortedBy { if (it.categoryId == null) 0 else 1 }
+    }
+    val categoriesById = remember(categories) { categories.associateBy { it.id } }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Budgets · ${initialMonth.shortLabel()}") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Set an overall monthly budget or individual category limits. Remaining is calculated as Budget Limit − Actual Spending.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedCategoryId == null,
+                        onClick = {
+                            selectedCategoryId = null
+                            val existing = monthBudgets.firstOrNull { it.categoryId == null }
+                            amountInput = existing?.let { MoneyUtils.paiseToPlainInput(it.budgetAmountPaise) }.orEmpty()
+                            errorText = null
+                        },
+                        label = { Text("Overall") }
+                    )
+                    mainCategories.forEach { cat ->
+                        FilterChip(
+                            selected = selectedCategoryId == cat.id,
+                            onClick = {
+                                selectedCategoryId = cat.id
+                                val existing = monthBudgets.firstOrNull { it.categoryId == cat.id }
+                                amountInput = existing?.let { MoneyUtils.paiseToPlainInput(it.budgetAmountPaise) }.orEmpty()
+                                errorText = null
+                            },
+                            label = { Text(cat.name) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = amountInput,
+                    onValueChange = { amountInput = it; errorText = null },
+                    label = {
+                        val targetLabel = selectedCategoryId?.let { categoriesById[it]?.name } ?: "Overall Monthly"
+                        Text("$targetLabel Limit (₹)")
+                    },
+                    prefix = { Text("₹ ") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    isError = errorText != null,
+                    supportingText = errorText?.let { { Text(it) } },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("budget_amount_input")
+                )
+
+                Button(
+                    onClick = {
+                        val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
+                        if (paise == null) {
+                            errorText = "Enter a valid budget greater than ₹0"
+                            return@Button
+                        }
+                        onSaveBudget(initialMonth.year, initialMonth.month, selectedCategoryId, paise) { res ->
+                            res.onSuccess {
+                                amountInput = ""
+                                errorText = null
+                            }.onFailure {
+                                errorText = it.message
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("save_budget_button")
+                ) {
+                    Text("Save Budget Limit")
+                }
+
+                if (monthBudgets.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text(
+                        text = "Active Limits for ${initialMonth.shortLabel()}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    monthBudgets.forEach { b ->
+                        val label = b.categoryId?.let { categoriesById[it]?.name ?: "Category" } ?: "Overall Monthly Budget"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    MoneyUtils.formatInr(b.budgetAmountPaise),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(onClick = { onDeleteBudget(b.id) }) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(R.string.cd_delete_budget),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
+}
+
+@Composable
+fun ManageCategoriesDialog(
+    categories: List<CategoryEntity>,
+    onAddCategory: (String, String, (Result<CategoryEntity>) -> Unit) -> Unit,
+    onRenameCategory: (String, String, (Result<Unit>) -> Unit) -> Unit,
+    onToggleArchive: (String, Boolean) -> Unit,
+    onDeleteOrArchive: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val customCategories = remember(categories) {
+        categories.filter { !it.isDefault }.sortedWith(compareBy<CategoryEntity> { it.isArchived }.thenBy { it.name })
+    }
+    var newName by remember { mutableStateOf("") }
+    var selectedIcon by remember { mutableStateOf("category") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
+    var editNameInput by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Custom Categories") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Custom categories appear under \"Other\". Categories with existing expenses are archived instead of deleted to protect history.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it; errorText = null },
+                    label = { Text("New category name") },
+                    placeholder = { Text("e.g., Hostel, Gym, Laundry") },
+                    singleLine = true,
+                    isError = errorText != null,
+                    supportingText = errorText?.let { { Text(it) } },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("custom_category_name_input")
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CategoryIcons.customCategoryChoices.forEach { (key, label) ->
+                        FilterChip(
+                            selected = selectedIcon == key,
+                            onClick = { selectedIcon = key },
+                            label = { Text(label) },
+                            leadingIcon = {
+                                Icon(CategoryIcons.resolve(key), contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        )
+                    }
+                }
+                Button(
+                    onClick = {
+                        onAddCategory(newName, selectedIcon) { res ->
+                            res.onSuccess {
+                                newName = ""
+                                errorText = null
+                            }.onFailure {
+                                errorText = it.message
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("add_custom_category_button")
+                ) {
+                    Text("Add Category")
+                }
+
+                HorizontalDivider()
+
+                if (customCategories.isEmpty()) {
+                    Text(
+                        text = "No custom categories yet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    customCategories.forEach { cat ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                CategoryIcons.resolve(cat.icon),
+                                contentDescription = null,
+                                tint = if (cat.isArchived) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = cat.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (cat.isArchived) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+                                )
+                                if (cat.isArchived) {
+                                    Text(
+                                        text = "Archived",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            IconButton(onClick = {
+                                editingCategory = cat
+                                editNameInput = cat.name
+                            }) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "Rename category", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onToggleArchive(cat.id, !cat.isArchived) }) {
+                                Icon(
+                                    if (cat.isArchived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                                    contentDescription = stringResource(
+                                        if (cat.isArchived) R.string.cd_unarchive_category else R.string.cd_archive_category
+                                    ),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(onClick = { onDeleteOrArchive(cat.id) }) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = "Delete category",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
+
+    editingCategory?.let { cat ->
+        AlertDialog(
+            onDismissRequest = { editingCategory = null },
+            title = { Text("Rename Category") },
+            text = {
+                OutlinedTextField(
+                    value = editNameInput,
+                    onValueChange = { editNameInput = it },
+                    label = { Text("Category name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onRenameCategory(cat.id, editNameInput) { res ->
+                        if (res.isSuccess) editingCategory = null
+                    }
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingCategory = null }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ManageTemplatesDialog(
+    templates: List<ExpenseTemplateEntity>,
+    categories: List<CategoryEntity>,
+    onSaveTemplate: (ExpenseTemplateEntity) -> Unit,
+    onDeleteTemplate: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val mainCats = remember(categories) {
+        categories.filter { it.categoryType == CategoryType.MAIN && !it.isArchived }
+    }
+    var name by remember { mutableStateOf("") }
+    var amountInput by remember { mutableStateOf("") }
+    var catId by remember { mutableStateOf(DefaultCategories.TRANSPORT) }
+    var subCatId by remember { mutableStateOf<String?>(DefaultCategories.MORNING_BUS) }
+    var fromLoc by remember { mutableStateOf("") }
+    var toLoc by remember { mutableStateOf("") }
+    var paymentMethod by remember { mutableStateOf("Cash") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val subCats = remember(categories, catId) {
+        categories.filter { it.parentCategoryId == catId && !it.isArchived }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Expense Templates") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Templates prefill Add Expense with one tap and never create transactions automatically.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; errorText = null },
+                    label = { Text("Template name") },
+                    placeholder = { Text("e.g., Morning Bus") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = amountInput,
+                    onValueChange = { amountInput = it; errorText = null },
+                    label = { Text("Default amount (₹)") },
+                    prefix = { Text("₹ ") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    mainCats.forEach { cat ->
+                        FilterChip(
+                            selected = catId == cat.id,
+                            onClick = {
+                                catId = cat.id
+                                subCatId = categories.firstOrNull { it.parentCategoryId == cat.id && !it.isArchived }?.id
+                            },
+                            label = { Text(cat.name) }
+                        )
+                    }
+                }
+                if (subCats.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        subCats.forEach { sub ->
+                            FilterChip(
+                                selected = subCatId == sub.id,
+                                onClick = { subCatId = sub.id },
+                                label = { Text(sub.name) }
+                            )
+                        }
+                    }
+                }
+                if (catId == DefaultCategories.TRANSPORT) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = fromLoc,
+                            onValueChange = { fromLoc = it },
+                            label = { Text("From") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = toLoc,
+                            onValueChange = { toLoc = it },
+                            label = { Text("To") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                errorText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                Button(
+                    onClick = {
+                        val trimmed = name.trim()
+                        val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
+                        if (trimmed.isEmpty()) {
+                            errorText = "Enter a template name"
+                            return@Button
+                        }
+                        if (paise == null) {
+                            errorText = "Enter a valid default amount > ₹0"
+                            return@Button
+                        }
+                        onSaveTemplate(
+                            ExpenseTemplateEntity(
+                                id = UUID.randomUUID().toString(),
+                                templateName = trimmed,
+                                categoryId = catId,
+                                subcategoryId = subCatId,
+                                defaultAmountPaise = paise,
+                                paymentMethod = paymentMethod,
+                                startingLocation = if (catId == DefaultCategories.TRANSPORT) fromLoc.trim().takeIf { it.isNotEmpty() } else null,
+                                destination = if (catId == DefaultCategories.TRANSPORT) toLoc.trim().takeIf { it.isNotEmpty() } else null,
+                                createdAt = System.currentTimeMillis()
+                            )
+                        )
+                        name = ""
+                        amountInput = ""
+                        fromLoc = ""
+                        toLoc = ""
+                        errorText = null
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Save Template")
+                }
+
+                if (templates.isNotEmpty()) {
+                    HorizontalDivider()
+                    templates.forEach { tpl ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tpl.templateName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                val route = if (!tpl.startingLocation.isNullOrBlank() && !tpl.destination.isNullOrBlank()) {
+                                    " · ${tpl.startingLocation} → ${tpl.destination}"
+                                } else ""
+                                Text(
+                                    "${MoneyUtils.formatInr(tpl.defaultAmountPaise)}$route",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            IconButton(onClick = { onDeleteTemplate(tpl.id) }) {
+                                Icon(
+                                    Icons.Outlined.DeleteOutline,
+                                    contentDescription = stringResource(R.string.cd_delete_template),
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
+}
+
+@Composable
+fun RestoreBackupDialog(
+    preview: RestorePreview,
+    onConfirmRestore: (RestoreMode) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var confirmReplaceStep by remember { mutableStateOf(false) }
+
+    if (confirmReplaceStep) {
+        AlertDialog(
+            onDismissRequest = { confirmReplaceStep = false },
+            icon = {
+                Icon(
+                    Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Replace all existing data?") },
+            text = {
+                Text(
+                    "This will permanently erase all current local transactions, budgets, custom categories, and templates and replace them with the ${preview.totalExpenses} expenses from this backup."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onConfirmRestore(RestoreMode.REPLACE) },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Replace Everything")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReplaceStep = false }) { Text("Cancel") }
+            }
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("Restore JSON Backup") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val dateStr = if (preview.exportedAtEpochMillis > 0L) {
+                        DateTimeUtils.formatDate(preview.exportedAtEpochMillis)
+                    } else "Unknown date"
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("Schema v${preview.schemaVersion} · $dateStr", style = MaterialTheme.typography.labelMedium)
+                            Text("${preview.totalExpenses} expenses (${preview.duplicateExpenseCount} duplicate IDs found)", style = MaterialTheme.typography.bodySmall)
+                            Text("${preview.totalCategories} categories · ${preview.totalBudgets} budgets · ${preview.totalTemplates} templates", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Text(
+                        text = "Choose how to restore this backup:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = { onConfirmRestore(RestoreMode.MERGE) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Merge (Skip Duplicates)")
+                    }
+                    OutlinedButton(
+                        onClick = { confirmReplaceStep = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Replace All Data", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        )
+    }
+}

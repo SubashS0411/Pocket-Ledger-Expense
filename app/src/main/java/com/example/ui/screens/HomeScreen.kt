@@ -1,0 +1,494 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.DirectionsBus
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.ExpenseEntity
+import com.example.data.local.entity.ExpenseTemplateEntity
+import com.example.data.local.seed.DefaultCategories
+import com.example.domain.DashboardSummary
+import com.example.domain.DateTimeUtils
+import com.example.domain.MoneyUtils
+import com.example.ui.components.BudgetRingGaugeCard
+import com.example.ui.components.CategoryIconBadge
+import com.example.ui.components.CategoryIcons
+import com.example.ui.components.EmptyLedgerState
+import com.example.ui.components.ExpenseListItem
+import com.example.ui.components.LedgerCard
+import com.example.ui.components.SectionHeader
+import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalLedgerColors
+import com.example.ui.theme.MoneyDisplayStyle
+import com.example.ui.theme.MoneyMediumStyle
+
+@Composable
+fun HomeScreen(
+    summary: DashboardSummary,
+    expenses: List<ExpenseEntity>,
+    categories: List<CategoryEntity>,
+    templates: List<ExpenseTemplateEntity>,
+    onAddExpense: () -> Unit,
+    onQuickFoodExpense: (String) -> Unit,
+    onUseTemplate: (ExpenseTemplateEntity) -> Unit,
+    onEditExpense: (ExpenseEntity) -> Unit,
+    onSeeAllHistory: () -> Unit,
+    onOpenBudgetSettings: () -> Unit,
+    onOpenAssistant: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val categoriesById = remember(categories) { categories.associateBy { it.id } }
+    val recentExpenses = remember(expenses) { expenses.take(6) }
+    val todayLabel = remember { DateTimeUtils.formatDate(System.currentTimeMillis()) }
+    val isDark = LocalLedgerColors.current.isDark
+
+    val heroBrush = if (isDark) {
+        Brush.linearGradient(listOf(Color(0xFF312E81), Color(0xFF4338CA)))
+    } else {
+        Brush.linearGradient(listOf(Color(0xFF3730A3), Color(0xFF4F46E5)))
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Header
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "Pocket Ledger",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = "$todayLabel · Room + Cloud Sync",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            IconButton(
+                                onClick = onOpenAssistant,
+                                modifier = Modifier.testTag("home_assistant_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AutoAwesome,
+                                    contentDescription = "Open Budget Assistant",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Text(
+                                text = "₹ INR",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.SemiBold
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Hero Today's Spending + Week/Month Gradient Card
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(
+                            elevation = if (isDark) 0.dp else 14.dp,
+                            shape = RoundedCornerShape(24.dp),
+                            ambientColor = Color(0x334338CA),
+                            spotColor = Color(0x384338CA)
+                        )
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(heroBrush)
+                        .padding(22.dp)
+                ) {
+                    Column {
+                        Text(
+                            text = "TODAY'S SPENDING",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.78f)
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = MoneyUtils.formatInr(summary.todayPaise),
+                            style = MoneyDisplayStyle,
+                            color = Color.White,
+                            modifier = Modifier.testTag("home_today_total")
+                        )
+                        Spacer(Modifier.height(18.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                color = Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "This Week",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.8f)
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = MoneyUtils.formatInr(summary.weekPaise),
+                                        style = MoneyMediumStyle,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("home_week_total")
+                                    )
+                                }
+                            }
+                            Surface(
+                                modifier = Modifier.weight(1f),
+                                color = Color.White.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "This Month",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.8f)
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = MoneyUtils.formatInr(summary.monthPaise),
+                                        style = MoneyMediumStyle,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("home_month_total")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Circular Budget Ring Gauge (or clean Set Budget CTA)
+            item {
+                val overallStatus = summary.overallBudgetStatus
+                if (overallStatus != null) {
+                    BudgetRingGaugeCard(
+                        status = overallStatus,
+                        subtitleLabel = "${DateTimeUtils.yearMonthOf(System.currentTimeMillis()).shortLabel().uppercase()} BUDGET",
+                        onClick = onOpenBudgetSettings,
+                        modifier = Modifier.testTag("home_budget_card")
+                    )
+                } else {
+                    LedgerCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_set_budget_card"),
+                        onClick = onOpenBudgetSettings
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Set Monthly Budget",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Unlock the ring gauge to track Budget Remaining",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = onOpenBudgetSettings) {
+                                Text("Set")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick Actions: Food & Templates
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SectionHeader(title = "Quick Add")
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        DefaultCategories.foodQuickSubcategoryIds.forEach { foodSubId ->
+                            val sub = categoriesById[foodSubId]
+                            if (sub != null && !sub.isArchived) {
+                                val (fg, bg) = LocalLedgerColors.current.categoryTint(DefaultCategories.FOOD)
+                                Surface(
+                                    onClick = { onQuickFoodExpense(sub.id) },
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    shadowElevation = if (isDark) 0.dp else 2.dp,
+                                    modifier = Modifier.testTag("home_quick_${sub.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .background(bg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = CategoryIcons.resolve(sub.icon),
+                                                contentDescription = null,
+                                                tint = fg,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(7.dp))
+                                        Text(
+                                            text = sub.name,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (templates.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            templates.forEach { tpl ->
+                                Surface(
+                                    onClick = { onUseTemplate(tpl) },
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier.testTag("home_template_${tpl.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (tpl.categoryId == DefaultCategories.TRANSPORT) {
+                                                Icons.Outlined.DirectionsBus
+                                            } else {
+                                                CategoryIcons.resolve(categoriesById[tpl.subcategoryId ?: tpl.categoryId]?.icon)
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = "${tpl.templateName} · ${MoneyUtils.formatInr(tpl.defaultAmountPaise, includeDecimals = false)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Category Summary Cards
+            if (summary.categoryTotalsMonth.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        SectionHeader(title = "This Month by Category")
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            summary.categoryTotalsMonth.forEach { catTotal ->
+                                LedgerCard(modifier = Modifier.widthIn(min = 132.dp)) {
+                                    Column(modifier = Modifier.padding(14.dp)) {
+                                        CategoryIconBadge(
+                                            mainCategoryId = catTotal.categoryId,
+                                            iconKey = catTotal.icon,
+                                            sizeDp = 38
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            text = catTotal.categoryName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = MoneyUtils.formatInr(catTotal.totalPaise, includeDecimals = false),
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.Bold
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Recent Transactions
+            item {
+                SectionHeader(
+                    title = "Recent Transactions",
+                    trailing = {
+                        if (expenses.isNotEmpty()) {
+                            TextButton(
+                                onClick = onSeeAllHistory,
+                                modifier = Modifier.testTag("home_see_all_button")
+                            ) {
+                                Text("See all")
+                            }
+                        }
+                    }
+                )
+            }
+
+            item {
+                if (recentExpenses.isEmpty()) {
+                    LedgerCard(modifier = Modifier.fillMaxWidth()) {
+                        EmptyLedgerState(
+                            icon = Icons.Outlined.ReceiptLong,
+                            title = "No expenses yet",
+                            description = "Tap the + button below to record bus fares, meals, Xerox, and daily spending offline.",
+                            action = {
+                                Button(
+                                    onClick = onAddExpense,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.testTag("empty_add_expense_button")
+                                ) {
+                                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Add First Expense")
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    LedgerCard(modifier = Modifier.fillMaxWidth()) {
+                        Column {
+                            recentExpenses.forEachIndexed { index, expense ->
+                                ExpenseListItem(
+                                    expense = expense,
+                                    categoriesById = categoriesById,
+                                    onClick = { onEditExpense(expense) },
+                                    showDate = true
+                                )
+                                if (index < recentExpenses.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 16.dp),
+                                        color = MaterialTheme.colorScheme.outline
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

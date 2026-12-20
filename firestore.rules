@@ -1,0 +1,213 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Deny all access by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalId(data, field) {
+      return !(field in data) || isValidId(data[field]);
+    }
+
+    function isValidExpense(data, userId) {
+      return data.userId == userId &&
+             data.amountPaise is int && data.amountPaise > 0 && data.amountPaise <= 100000000000 &&
+             isValidId(data.categoryId) &&
+             isValidOptionalId(data, 'subcategoryId') &&
+             data.spentAtEpochMillis is int && data.spentAtEpochMillis > 0 &&
+             data.timeZoneId is string && data.timeZoneId.size() >= 1 && data.timeZoneId.size() <= 64 &&
+             data.createdAtEpochMillis is int && data.createdAtEpochMillis > 0 &&
+             data.updatedAtEpochMillis is int && data.updatedAtEpochMillis >= data.createdAtEpochMillis &&
+             isValidOptionalString(data, 'paymentMethod', 40) &&
+             isValidOptionalString(data, 'description', 500) &&
+             isValidOptionalString(data, 'journeyType', 60) &&
+             (!('arrivalAtEpochMillis' in data) || (data.arrivalAtEpochMillis is int && data.arrivalAtEpochMillis >= data.spentAtEpochMillis)) &&
+             isValidOptionalString(data, 'startingLocation', 120) &&
+             isValidOptionalString(data, 'destination', 120) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCategory(data, userId) {
+      return data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 60 &&
+             data.categoryType in ['MAIN', 'SUBCATEGORY'] &&
+             isValidOptionalId(data, 'parentCategoryId') &&
+             data.defaultCategory is bool &&
+             data.archived is bool &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBudget(data, userId) {
+      return data.userId == userId &&
+             isValidOptionalId(data, 'categoryId') &&
+             data.year is int && data.year >= 2000 && data.year <= 2100 &&
+             data.month is int && data.month >= 1 && data.month <= 12 &&
+             data.budgetAmountPaise is int && data.budgetAmountPaise > 0 && data.budgetAmountPaise <= 100000000000 &&
+             data.createdAtEpochMillis is int && data.createdAtEpochMillis > 0 &&
+             data.updatedAtEpochMillis is int && data.updatedAtEpochMillis >= data.createdAtEpochMillis &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidTemplate(data, userId) {
+      return data.userId == userId &&
+             data.templateName is string && data.templateName.size() >= 1 && data.templateName.size() <= 80 &&
+             isValidId(data.categoryId) &&
+             isValidOptionalId(data, 'subcategoryId') &&
+             data.defaultAmountPaise is int && data.defaultAmountPaise > 0 && data.defaultAmountPaise <= 100000000000 &&
+             isValidOptionalString(data, 'paymentMethod', 40) &&
+             isValidOptionalString(data, 'startingLocation', 120) &&
+             isValidOptionalString(data, 'destination', 120) &&
+             data.createdAtEpochMillis is int && data.createdAtEpochMillis > 0 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId) && isValidId(expenseId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'amountPaise', 'categoryId', 'spentAtEpochMillis',
+                           'timeZoneId', 'createdAtEpochMillis', 'updatedAtEpochMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'amountPaise', 'categoryId', 'subcategoryId',
+                           'spentAtEpochMillis', 'timeZoneId', 'createdAtEpochMillis',
+                           'updatedAtEpochMillis', 'paymentMethod', 'description',
+                           'journeyType', 'arrivalAtEpochMillis', 'startingLocation',
+                           'destination', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidExpense(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(expenseId) &&
+                         isValidExpense(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdAtEpochMillis == existing().createdAtEpochMillis &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'amountPaise', 'categoryId', 'subcategoryId', 'spentAtEpochMillis',
+                           'timeZoneId', 'updatedAtEpochMillis', 'paymentMethod', 'description',
+                           'journeyType', 'arrivalAtEpochMillis', 'startingLocation',
+                           'destination', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(expenseId);
+      }
+
+      match /categories/{categoryId} {
+        allow get: if isOwner(userId) && isValidId(categoryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(categoryId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'icon', 'categoryType',
+                           'defaultCategory', 'archived', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'icon', 'categoryType', 'parentCategoryId',
+                           'defaultCategory', 'archived', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCategory(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(categoryId) &&
+                         isValidCategory(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().defaultCategory == existing().defaultCategory &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'icon', 'categoryType', 'parentCategoryId', 'archived', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(categoryId);
+      }
+
+      match /budgets/{budgetId} {
+        allow get: if isOwner(userId) && isValidId(budgetId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(budgetId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'year', 'month', 'budgetAmountPaise',
+                           'createdAtEpochMillis', 'updatedAtEpochMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'categoryId', 'year', 'month', 'budgetAmountPaise',
+                           'createdAtEpochMillis', 'updatedAtEpochMillis',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidBudget(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(budgetId) &&
+                         isValidBudget(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdAtEpochMillis == existing().createdAtEpochMillis &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'categoryId', 'year', 'month', 'budgetAmountPaise',
+                           'updatedAtEpochMillis', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(budgetId);
+      }
+
+      match /templates/{templateId} {
+        allow get: if isOwner(userId) && isValidId(templateId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(templateId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'templateName', 'categoryId', 'defaultAmountPaise',
+                           'createdAtEpochMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'templateName', 'categoryId', 'subcategoryId',
+                           'defaultAmountPaise', 'paymentMethod', 'startingLocation',
+                           'destination', 'createdAtEpochMillis', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTemplate(incoming(), userId);
+        allow update: if isOwner(userId) &&
+                         isValidId(templateId) &&
+                         isValidTemplate(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().createdAtEpochMillis == existing().createdAtEpochMillis &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'templateName', 'categoryId', 'subcategoryId', 'defaultAmountPaise',
+                           'paymentMethod', 'startingLocation', 'destination', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(templateId);
+      }
+    }
+  }
+}

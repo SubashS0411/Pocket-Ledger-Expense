@@ -1,0 +1,279 @@
+{
+  "entities": {
+    "Expense": {
+      "title": "Expense",
+      "description": "A single personal expense recorded by the authenticated user. Amount is stored as integer paise.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "amountPaise": {
+          "type": "integer",
+          "description": "Positive integer amount in Indian paise."
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Main category ID."
+        },
+        "subcategoryId": {
+          "type": "string",
+          "description": "Optional subcategory ID."
+        },
+        "spentAtEpochMillis": {
+          "type": "integer",
+          "description": "Epoch millis when the expense occurred (or departure time for transport)."
+        },
+        "timeZoneId": {
+          "type": "string",
+          "description": "IANA timezone ID at time of recording."
+        },
+        "createdAtEpochMillis": {
+          "type": "integer",
+          "description": "Local creation epoch millis."
+        },
+        "updatedAtEpochMillis": {
+          "type": "integer",
+          "description": "Local update epoch millis."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Optional payment method (UPI, Cash, Card, Other)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional note or description."
+        },
+        "journeyType": {
+          "type": "string",
+          "description": "Optional transport journey type."
+        },
+        "arrivalAtEpochMillis": {
+          "type": "integer",
+          "description": "Optional transport arrival epoch millis."
+        },
+        "startingLocation": {
+          "type": "string",
+          "description": "Optional transport starting location."
+        },
+        "destination": {
+          "type": "string",
+          "description": "Optional transport destination."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create and update."
+        }
+      },
+      "required": [
+        "userId",
+        "amountPaise",
+        "categoryId",
+        "spentAtEpochMillis",
+        "timeZoneId",
+        "createdAtEpochMillis",
+        "updatedAtEpochMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "A main or custom subcategory belonging to the user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the category."
+        },
+        "icon": {
+          "type": "string",
+          "description": "Icon key identifier."
+        },
+        "categoryType": {
+          "type": "string",
+          "enum": ["MAIN", "SUBCATEGORY"],
+          "description": "Category hierarchy level."
+        },
+        "parentCategoryId": {
+          "type": "string",
+          "description": "Optional parent main category ID for subcategories."
+        },
+        "defaultCategory": {
+          "type": "boolean",
+          "description": "True if built-in default category."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "True if archived to preserve expense history."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create and update."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "icon",
+        "categoryType",
+        "defaultCategory",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Budget": {
+      "title": "Budget",
+      "description": "A monthly spending limit (overall or per category) stored in integer paise.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Optional main category ID; omitted for overall monthly budget."
+        },
+        "year": {
+          "type": "integer",
+          "description": "Calendar year."
+        },
+        "month": {
+          "type": "integer",
+          "description": "Calendar month (1..12)."
+        },
+        "budgetAmountPaise": {
+          "type": "integer",
+          "description": "Positive monthly limit in Indian paise."
+        },
+        "createdAtEpochMillis": {
+          "type": "integer",
+          "description": "Local creation epoch millis."
+        },
+        "updatedAtEpochMillis": {
+          "type": "integer",
+          "description": "Local update epoch millis."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create and update."
+        }
+      },
+      "required": [
+        "userId",
+        "year",
+        "month",
+        "budgetAmountPaise",
+        "createdAtEpochMillis",
+        "updatedAtEpochMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpenseTemplate": {
+      "title": "ExpenseTemplate",
+      "description": "A reusable prefill template for quick expense entry.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "templateName": {
+          "type": "string",
+          "description": "Display name of the template."
+        },
+        "categoryId": {
+          "type": "string",
+          "description": "Main category ID."
+        },
+        "subcategoryId": {
+          "type": "string",
+          "description": "Optional subcategory ID."
+        },
+        "defaultAmountPaise": {
+          "type": "integer",
+          "description": "Prefilled amount in Indian paise."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "description": "Optional payment method."
+        },
+        "startingLocation": {
+          "type": "string",
+          "description": "Optional transport starting location."
+        },
+        "destination": {
+          "type": "string",
+          "description": "Optional transport destination."
+        },
+        "createdAtEpochMillis": {
+          "type": "integer",
+          "description": "Local creation epoch millis."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on create and update."
+        }
+      },
+      "required": [
+        "userId",
+        "templateName",
+        "categoryId",
+        "defaultAmountPaise",
+        "createdAtEpochMillis",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Per-user synced expense records."
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Per-user synced custom and default categories."
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": { "$ref": "#/entities/Budget" },
+      "description": "Per-user monthly spending budgets."
+    },
+    "/users/{userId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/ExpenseTemplate" },
+      "description": "Per-user prefill expense templates."
+    }
+  }
+}

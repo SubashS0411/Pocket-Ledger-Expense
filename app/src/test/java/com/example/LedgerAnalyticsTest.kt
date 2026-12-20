@@ -1,0 +1,141 @@
+package com.example
+
+import com.example.data.local.entity.BudgetEntity
+import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CategoryType
+import com.example.data.local.entity.ExpenseEntity
+import com.example.data.local.seed.DefaultCategories
+import com.example.domain.DateTimeUtils
+import com.example.domain.DayKey
+import com.example.domain.LedgerAnalyticsCalculator
+import com.example.domain.YearMonthKey
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Test
+import java.util.Calendar
+import java.util.TimeZone
+
+class LedgerAnalyticsTest {
+
+    private val ist: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
+    private val categoriesById: Map<String, CategoryEntity> = DefaultCategories.all.associateBy { it.id }
+
+    private fun epochAt(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long {
+        return Calendar.getInstance(ist).apply {
+            clear()
+            set(Calendar.YEAR, year)
+            set(Calendar.MONTH, month - 1)
+            set(Calendar.DAY_OF_MONTH, day)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, minute)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    private fun makeExpense(
+        id: String,
+        amountPaise: Long,
+        categoryId: String,
+        spentAt: Long
+    ): ExpenseEntity = ExpenseEntity(
+        id = id,
+        amountPaise = amountPaise,
+        categoryId = categoryId,
+        subcategoryId = null,
+        spentAtEpochMillis = spentAt,
+        timeZoneId = ist.id,
+        createdAtEpochMillis = spentAt,
+        updatedAtEpochMillis = spentAt
+    )
+
+    @Test
+    fun `daily weekly and monthly totals respect local timezone boundaries`() {
+        // Sunday 20 Dec 2026 18:00 IST
+        val now = epochAt(2026, 12, 20, 18, 0)
+        val expenses = listOf(
+            // Today (Sun 20 Dec): ₹15 + ₹30 = ₹45 (4500 paise)
+            makeExpense("e1", 1500L, DefaultCategories.TRANSPORT, epochAt(2026, 12, 20, 7, 0)),
+            makeExpense("e2", 3000L, DefaultCategories.FOOD, epochAt(2026, 12, 20, 8, 15)),
+            // Mon 14 Dec (same week, Mon-Sun): ₹100
+            makeExpense("e3", 10000L, DefaultCategories.EDUCATION, epochAt(2026, 12, 14, 0, 5)),
+            // Sun 13 Dec (previous week, same month): ₹200
+            makeExpense("e4", 20000L, DefaultCategories.PERSONAL, epochAt(2026, 12, 13, 23, 55)),
+            // Previous month (Nov 30 23:59 IST): ₹500
+            makeExpense("e5", 50000L, DefaultCategories.FOOD, epochAt(2026, 11, 30, 23, 59))
+        )
+
+        val summary = LedgerAnalyticsCalculator.buildDashboardSummary(
+            expenses = expenses,
+            categoriesById = categoriesById,
+            budgets = emptyList(),
+            nowMillis = now,
+            timeZone = ist
+        )
+
+        assertEquals(4500L, summary.todayPaise)
+        assertEquals(14500L, summary.weekPaise)
+        assertEquals(34500L, summary.monthPaise)
+    }
+
+    @Test
+    fun `budget remaining equals limit minus actual spending including overspend`() {
+        val budget = BudgetEntity(
+            id = "b1",
+            categoryId = null,
+            year = 2026,
+            month = 12,
+            budgetAmountPaise = 50000L, // ₹500
+            createdAt = 0L,
+            updatedAt = 0L
+        )
+
+        val underStatus = LedgerAnalyticsCalculator.calculateBudgetStatus(budget, "Overall", 35000L)
+        assertEquals(15000L, underStatus.remainingPaise)
+        assertEquals(70f, underStatus.utilizationPercent, 0.01f)
+
+        val overStatus = LedgerAnalyticsCalculator.calculateBudgetStatus(budget, "Overall", 62500L)
+        assertEquals(-12500L, overStatus.remainingPaise)
+        assertEquals(125f, overStatus.utilizationPercent, 0.01f)
+    }
+
+    @Test
+    fun `reports aggregate categories, highest day, and average daily spend accurately`() {
+        val now = epochAt(2026, 12, 10, 12, 0) // Day 10 of December
+        val expenses = listOf(
+            makeExpense("e1", 3000L, DefaultCategories.FOOD, epochAt(2026, 12, 1, 9, 0)),
+            makeExpense("e2", 7000L, DefaultCategories.FOOD, epochAt(2026, 12, 5, 13, 0)),
+            makeExpense("e3", 5000L, DefaultCategories.TRANSPORT, epochAt(2026, 12, 5, 18, 0))
+        )
+
+        val report = LedgerAnalyticsCalculator.buildReportsSummary(
+            expenses = expenses,
+            categoriesById = categoriesById,
+            budgets = emptyList(),
+            selectedMonth = YearMonthKey(2026, 12),
+            nowMillis = now,
+            timeZone = ist
+        )
+
+        assertEquals(15000L, report.monthTotalPaise)
+        // 15000 / 10 elapsed days = 1500 paise/day
+        assertEquals(1500L, report.averageDailyPaise)
+        val topDay = report.highestSpendingDay
+        assertNotNull(topDay)
+        assertEquals(DayKey(2026, 12, 5), topDay!!.dayKey)
+        assertEquals(12000L, topDay.totalPaise)
+        assertEquals(DefaultCategories.FOOD, report.highestSpendingCategory?.categoryId)
+        assertEquals(10000L, report.highestSpendingCategory?.totalPaise)
+    }
+
+    @Test
+    fun `week range starts on Monday and ends exclusively next Monday`() {
+        // Wed 16 Dec 2026
+        val wed = epochAt(2026, 12, 16, 15, 30)
+        val (start, end) = DateTimeUtils.weekRangeMillis(wed, ist)
+        assertEquals(DayKey(2026, 12, 14), DateTimeUtils.dayKeyOf(start, ist))
+        assertEquals(DayKey(2026, 12, 21), DateTimeUtils.dayKeyOf(end, ist))
+        // CategoryType constant sanity
+        assertEquals("MAIN", CategoryType.MAIN)
+    }
+}
