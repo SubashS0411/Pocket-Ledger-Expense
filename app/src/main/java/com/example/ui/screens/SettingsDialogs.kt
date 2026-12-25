@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -444,18 +445,20 @@ fun ManageTemplatesDialog(
     categories: List<CategoryEntity>,
     onSaveTemplate: (ExpenseTemplateEntity, (String, Boolean) -> Unit) -> Unit,
     onDeleteTemplate: (String, (String, Boolean) -> Unit) -> Unit,
+    onRestoreStarterTemplates: (((String, Boolean) -> Unit) -> Unit) = {},
     onDismiss: () -> Unit
 ) {
     val mainCats = remember(categories) {
         categories.filter { it.categoryType == CategoryType.MAIN && !it.isArchived }
     }
+    var editingTemplate by remember { mutableStateOf<ExpenseTemplateEntity?>(null) }
     var name by remember { mutableStateOf("") }
     var amountInput by remember { mutableStateOf("") }
-    var catId by remember { mutableStateOf(DefaultCategories.TRANSPORT) }
-    var subCatId by remember { mutableStateOf<String?>(DefaultCategories.MORNING_BUS) }
+    var catId by remember { mutableStateOf(DefaultCategories.FOOD) }
+    var subCatId by remember { mutableStateOf<String?>(DefaultCategories.SNACKS) }
     var fromLoc by remember { mutableStateOf("") }
     var toLoc by remember { mutableStateOf("") }
-    var paymentMethod by remember { mutableStateOf("Cash") }
+    var paymentMethod by remember { mutableStateOf("UPI") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var statusText by remember { mutableStateOf<String?>(null) }
     var statusIsError by remember { mutableStateOf(false) }
@@ -463,29 +466,44 @@ fun ManageTemplatesDialog(
     val subCats = remember(categories, catId) {
         categories.filter { it.parentCategoryId == catId && !it.isArchived }
     }
+    val paymentOptions = remember { listOf("UPI", "Cash", "Card") }
+
+    fun resetForm() {
+        editingTemplate = null
+        name = ""
+        amountInput = ""
+        catId = DefaultCategories.FOOD
+        subCatId = DefaultCategories.SNACKS
+        fromLoc = ""
+        toLoc = ""
+        paymentMethod = "UPI"
+        errorText = null
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Expense Templates") },
+        title = { Text("College Preset Templates") },
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Templates prefill Add Expense with one tap and never create transactions automatically.",
+                    text = "Tap any preset on Home to log instantly with Undo. Hold a chip to adjust its amount or note.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it; errorText = null },
-                    label = { Text("Template name") },
-                    placeholder = { Text("e.g., Morning Bus") },
+                    label = { Text(if (editingTemplate != null) "Edit preset name" else "Preset name") },
+                    placeholder = { Text("e.g., Mess Meal") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("template_name_input")
                 )
                 OutlinedTextField(
                     value = amountInput,
@@ -494,7 +512,9 @@ fun ManageTemplatesDialog(
                     prefix = { Text("₹ ") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("template_amount_input")
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -525,6 +545,18 @@ fun ManageTemplatesDialog(
                         }
                     }
                 }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    paymentOptions.forEach { method ->
+                        FilterChip(
+                            selected = paymentMethod.equals(method, ignoreCase = true),
+                            onClick = { paymentMethod = method },
+                            label = { Text(method) }
+                        )
+                    }
+                }
                 if (catId == DefaultCategories.TRANSPORT) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
@@ -546,48 +578,81 @@ fun ManageTemplatesDialog(
                 errorText?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
-                Button(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (editingTemplate != null) {
+                        OutlinedButton(
+                            onClick = { resetForm() },
+                            modifier = Modifier.weight(0.45f)
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            val trimmed = name.trim()
+                            val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
+                            if (trimmed.isEmpty()) {
+                                errorText = "Enter a preset name"
+                                return@Button
+                            }
+                            if (paise == null) {
+                                errorText = "Enter a valid default amount > ₹0"
+                                return@Button
+                            }
+                            val now = System.currentTimeMillis()
+                            val existing = editingTemplate
+                            statusText = null
+                            onSaveTemplate(
+                                ExpenseTemplateEntity(
+                                    id = existing?.id ?: UUID.randomUUID().toString(),
+                                    templateName = trimmed,
+                                    categoryId = catId,
+                                    subcategoryId = subCatId,
+                                    defaultAmountPaise = paise,
+                                    paymentMethod = paymentMethod,
+                                    startingLocation = if (catId == DefaultCategories.TRANSPORT) fromLoc.trim().takeIf { it.isNotEmpty() } else null,
+                                    destination = if (catId == DefaultCategories.TRANSPORT) toLoc.trim().takeIf { it.isNotEmpty() } else null,
+                                    createdAt = existing?.createdAt ?: now,
+                                    updatedAt = now
+                                )
+                            ) { msg, isErr ->
+                                statusText = msg
+                                statusIsError = isErr
+                                if (!isErr) {
+                                    resetForm()
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(if (editingTemplate != null) 0.55f else 1f)
+                            .testTag("template_save_btn")
+                    ) {
+                        Text(if (editingTemplate != null) "Update Preset" else "Save Preset")
+                    }
+                }
+
+                OutlinedButton(
                     onClick = {
-                        val trimmed = name.trim()
-                        val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
-                        if (trimmed.isEmpty()) {
-                            errorText = "Enter a template name"
-                            return@Button
-                        }
-                        if (paise == null) {
-                            errorText = "Enter a valid default amount > ₹0"
-                            return@Button
-                        }
-                        val now = System.currentTimeMillis()
                         statusText = null
-                        onSaveTemplate(
-                            ExpenseTemplateEntity(
-                                id = UUID.randomUUID().toString(),
-                                templateName = trimmed,
-                                categoryId = catId,
-                                subcategoryId = subCatId,
-                                defaultAmountPaise = paise,
-                                paymentMethod = paymentMethod,
-                                startingLocation = if (catId == DefaultCategories.TRANSPORT) fromLoc.trim().takeIf { it.isNotEmpty() } else null,
-                                destination = if (catId == DefaultCategories.TRANSPORT) toLoc.trim().takeIf { it.isNotEmpty() } else null,
-                                createdAt = now,
-                                updatedAt = now
-                            )
-                        ) { msg, isErr ->
+                        onRestoreStarterTemplates { msg, isErr ->
                             statusText = msg
                             statusIsError = isErr
-                            if (!isErr) {
-                                name = ""
-                                amountInput = ""
-                                fromLoc = ""
-                                toLoc = ""
-                                errorText = null
-                            }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("restore_college_presets_btn")
                 ) {
-                    Text("Save Template")
+                    Icon(
+                        imageVector = Icons.Outlined.RestartAlt,
+                        contentDescription = stringResource(R.string.cd_restore_college_presets),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Restore College Presets")
                 }
 
                 statusText?.let { msg ->
@@ -602,22 +667,51 @@ fun ManageTemplatesDialog(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(tpl.templateName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = tpl.templateName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
                                 val route = if (!tpl.startingLocation.isNullOrBlank() && !tpl.destination.isNullOrBlank()) {
                                     " · ${tpl.startingLocation} → ${tpl.destination}"
                                 } else ""
+                                val pay = tpl.paymentMethod?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""
                                 Text(
-                                    "${MoneyUtils.formatInr(tpl.defaultAmountPaise)}$route",
+                                    text = "${MoneyUtils.formatInr(tpl.defaultAmountPaise, includeDecimals = false)}$pay$route",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            IconButton(onClick = {
-                                onDeleteTemplate(tpl.id) { msg, isErr ->
-                                    statusText = msg
-                                    statusIsError = isErr
-                                }
-                            }) {
+                            IconButton(
+                                onClick = {
+                                    editingTemplate = tpl
+                                    name = tpl.templateName
+                                    amountInput = MoneyUtils.paiseToPlainInput(tpl.defaultAmountPaise)
+                                    catId = tpl.categoryId
+                                    subCatId = tpl.subcategoryId
+                                    paymentMethod = tpl.paymentMethod?.takeIf { it.isNotBlank() } ?: "UPI"
+                                    fromLoc = tpl.startingLocation.orEmpty()
+                                    toLoc = tpl.destination.orEmpty()
+                                    errorText = null
+                                },
+                                modifier = Modifier.testTag("edit_template_${tpl.id}")
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Edit,
+                                    contentDescription = stringResource(R.string.cd_edit_template),
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (editingTemplate?.id == tpl.id) resetForm()
+                                    onDeleteTemplate(tpl.id) { msg, isErr ->
+                                        statusText = msg
+                                        statusIsError = isErr
+                                    }
+                                },
+                                modifier = Modifier.testTag("delete_template_${tpl.id}")
+                            ) {
                                 Icon(
                                     Icons.Outlined.DeleteOutline,
                                     contentDescription = stringResource(R.string.cd_delete_template),

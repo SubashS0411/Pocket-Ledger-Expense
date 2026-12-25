@@ -24,6 +24,9 @@ interface TemplateDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(templates: List<ExpenseTemplateEntity>)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(templates: List<ExpenseTemplateEntity>)
+
     @Query("DELETE FROM expense_templates WHERE id = :id")
     suspend fun deleteById(id: String)
 

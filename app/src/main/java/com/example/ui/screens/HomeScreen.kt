@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +34,9 @@ import androidx.compose.material.icons.outlined.Restaurant
 import androidx.compose.material.icons.outlined.TrendingDown
 import androidx.compose.material.icons.outlined.TrendingFlat
 import androidx.compose.material.icons.outlined.TrendingUp
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -48,10 +53,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.ExpenseEntity
 import com.example.data.local.entity.ExpenseTemplateEntity
@@ -64,6 +73,7 @@ import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.CategoryIcons
 import com.example.ui.components.EmptyLedgerState
 import com.example.ui.components.ExpenseListItem
+import com.example.ui.components.HeaderThemeToggleSwitch
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -72,6 +82,7 @@ import com.example.ui.theme.MoneyDisplayStyle
 import com.example.ui.theme.MoneyMediumStyle
 import kotlin.math.abs
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     summary: DashboardSummary,
@@ -83,10 +94,17 @@ fun HomeScreen(
     onAddFoodScreen: (String?) -> Unit,
     onAddXeroxExpense: () -> Unit,
     onUseTemplate: (ExpenseTemplateEntity) -> Unit,
+    onLongPressTemplate: (ExpenseTemplateEntity) -> Unit = {},
+    onManageTemplates: () -> Unit = {},
+    activeLoggingTemplateId: String? = null,
     onEditExpense: (ExpenseEntity) -> Unit,
     onSeeAllHistory: () -> Unit,
     onOpenBudgetSettings: () -> Unit,
     onOpenAssistant: () -> Unit = {},
+    budgetAlertCount: Int = 0,
+    hasExceededBudget: Boolean = false,
+    isDarkTheme: Boolean = false,
+    onToggleTheme: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val categoriesById = remember(categories) { categories.associateBy { it.id } }
@@ -94,6 +112,7 @@ fun HomeScreen(
     val todayLabel = remember { DateTimeUtils.formatDate(System.currentTimeMillis()) }
     val semantic = LocalLedgerColors.current
     val isDark = semantic.isDark
+    val haptics = LocalHapticFeedback.current
 
     val heroBrush = if (isDark) {
         Brush.linearGradient(listOf(Color(0xFF0E3830), Color(0xFF146B5B)))
@@ -124,7 +143,7 @@ fun HomeScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Header
@@ -134,22 +153,30 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Pocket Ledger",
                             style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "$todayLabel · Local + Cloud Sync",
+                            text = "$todayLabel · ₹ INR · Cloud Sync",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        HeaderThemeToggleSwitch(
+                            isDark = isDarkTheme,
+                            onToggle = onToggleTheme
+                        )
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shape = CircleShape,
@@ -166,21 +193,6 @@ fun HomeScreen(
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                        ) {
-                            Text(
-                                text = "₹ INR",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontFamily = JetBrainsMonoFontFamily,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
                         }
                     }
                 }
@@ -355,12 +367,47 @@ fun HomeScreen(
             item {
                 val overallStatus = summary.overallBudgetStatus
                 if (overallStatus != null) {
-                    BudgetRingGaugeCard(
-                        status = overallStatus,
-                        subtitleLabel = "${DateTimeUtils.yearMonthOf(System.currentTimeMillis()).shortLabel().uppercase()} BUDGET",
-                        onClick = onOpenBudgetSettings,
-                        modifier = Modifier.testTag("home_budget_card")
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (budgetAlertCount > 0) {
+                            val alertAccent = if (hasExceededBudget) semantic.budgetOver else semantic.budgetWarning
+                            Surface(
+                                onClick = onOpenBudgetSettings,
+                                shape = RoundedCornerShape(14.dp),
+                                color = alertAccent.copy(alpha = 0.12f),
+                                border = BorderStroke(1.dp, alertAccent.copy(alpha = 0.35f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("home_budget_alert_badge")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (hasExceededBudget) {
+                                            "$budgetAlertCount budget alert${if (budgetAlertCount == 1) "" else "s"} · Limit exceeded"
+                                        } else {
+                                            "$budgetAlertCount budget alert${if (budgetAlertCount == 1) "" else "s"} · Approaching 80%"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = alertAccent
+                                    )
+                                    Text(
+                                        text = "View",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = alertAccent
+                                    )
+                                }
+                            }
+                        }
+                        BudgetRingGaugeCard(
+                            status = overallStatus,
+                            subtitleLabel = "${DateTimeUtils.yearMonthOf(System.currentTimeMillis()).shortLabel().uppercase()} BUDGET",
+                            onClick = onOpenBudgetSettings,
+                            modifier = Modifier.testTag("home_budget_card")
+                        )
+                    }
                 } else {
                     LedgerCard(
                         modifier = Modifier
@@ -455,40 +502,156 @@ fun HomeScreen(
                             }
                         }
                     }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Quick Log Presets",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "Tap to log · Hold to edit amount",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = onManageTemplates,
+                            modifier = Modifier.testTag("home_manage_templates_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = stringResource(R.string.cd_manage_templates),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text("Manage")
+                        }
+                    }
                     if (templates.isNotEmpty()) {
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             templates.forEach { tpl ->
+                                val isLogging = activeLoggingTemplateId == tpl.id
+                                val (catFg, catBg) = semantic.categoryTint(tpl.categoryId)
+                                val borderColor = if (isLogging) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.7f else 0.5f)
+                                }
                                 Surface(
-                                    onClick = { onUseTemplate(tpl) },
                                     shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                                    modifier = Modifier.testTag("home_template_${tpl.id}")
+                                    color = if (isLogging) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surface
+                                    },
+                                    border = BorderStroke(1.dp, borderColor),
+                                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(20.dp))
+                                        .combinedClickable(
+                                            enabled = !isLogging,
+                                            onClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onUseTemplate(tpl)
+                                            },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onLongPressTemplate(tpl)
+                                            }
+                                        )
+                                        .testTag("home_template_${tpl.id}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = if (tpl.categoryId == DefaultCategories.TRANSPORT) {
-                                                Icons.Outlined.DirectionsBus
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(catBg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isLogging) {
+                                                CircularProgressIndicator(
+                                                    modifier = Modifier.size(14.dp),
+                                                    strokeWidth = 2.dp,
+                                                    color = catFg
+                                                )
                                             } else {
-                                                CategoryIcons.resolve(categoriesById[tpl.subcategoryId ?: tpl.categoryId]?.icon)
-                                            },
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(16.dp)
+                                                Icon(
+                                                    imageVector = if (tpl.categoryId == DefaultCategories.TRANSPORT) {
+                                                        Icons.Outlined.DirectionsBus
+                                                    } else {
+                                                        CategoryIcons.resolve(
+                                                            categoriesById[tpl.subcategoryId ?: tpl.categoryId]?.icon
+                                                        )
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = catFg,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = tpl.templateName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text(
-                                            text = "${tpl.templateName} · ${MoneyUtils.formatInr(tpl.defaultAmountPaise, includeDecimals = false)}",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                            text = MoneyUtils.formatInr(tpl.defaultAmountPaise, includeDecimals = false),
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontWeight = FontWeight.SemiBold
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1
                                         )
                                     }
                                 }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            onClick = onManageTemplates,
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("home_empty_templates_cta")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Add or restore college presets for one-tap logging",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }

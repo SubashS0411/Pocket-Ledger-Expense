@@ -168,6 +168,57 @@ object DateTimeUtils {
         }.timeInMillis
     }
 
+    /**
+     * Encodes the local calendar date of [epochMillis] as UTC midnight for Material 3 DatePicker.
+     * Prevents early-morning IST (UTC+5:30) timestamps from appearing as yesterday in the picker.
+     */
+    fun toDatePickerUtcMillis(epochMillis: Long, timeZone: TimeZone = TimeZone.getDefault()): Long {
+        val localDay = dayKeyOf(epochMillis, timeZone)
+        return Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            clear()
+            set(Calendar.YEAR, localDay.year)
+            set(Calendar.MONTH, localDay.month - 1)
+            set(Calendar.DAY_OF_MONTH, localDay.day)
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    /**
+     * Extracts the picked UTC calendar date and applies it while preserving the local time-of-day.
+     */
+    fun fromDatePickerUtcMillis(
+        pickedUtcMillis: Long,
+        existingLocalMillis: Long,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Long {
+        val pickedDay = fromDatePickerUtcMillisToDayKey(pickedUtcMillis)
+        val currentCal = toCalendar(existingLocalMillis, timeZone)
+        return Calendar.getInstance(timeZone).apply {
+            clear()
+            set(Calendar.YEAR, pickedDay.year)
+            set(Calendar.MONTH, pickedDay.month - 1)
+            set(Calendar.DAY_OF_MONTH, pickedDay.day)
+            set(Calendar.HOUR_OF_DAY, currentCal.get(Calendar.HOUR_OF_DAY))
+            set(Calendar.MINUTE, currentCal.get(Calendar.MINUTE))
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun fromDatePickerUtcMillisToDayKey(pickedUtcMillis: Long): DayKey {
+        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            timeInMillis = pickedUtcMillis
+        }
+        return DayKey(
+            year = utcCal.get(Calendar.YEAR),
+            month = utcCal.get(Calendar.MONTH) + 1,
+            day = utcCal.get(Calendar.DAY_OF_MONTH)
+        )
+    }
+
     fun isValidTimestamp(epochMillis: Long): Boolean {
         // Accept reasonable historical/current ledger range: year 2000 to year 2100.
         return epochMillis in 946684800000L..4102444800000L

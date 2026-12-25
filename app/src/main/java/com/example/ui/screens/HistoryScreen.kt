@@ -78,6 +78,7 @@ import com.example.domain.YearMonthKey
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.EmptyLedgerState
 import com.example.ui.components.ExpenseListItem
+import com.example.ui.components.HeaderThemeToggleSwitch
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.StackedCategoryBarCard
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -100,6 +101,8 @@ fun HistoryScreen(
     categories: List<CategoryEntity>,
     onEditExpense: (ExpenseEntity) -> Unit,
     onDeleteExpense: (ExpenseEntity) -> Unit,
+    isDarkTheme: Boolean = false,
+    onToggleTheme: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val categoriesById = remember(categories) { categories.associateBy { it.id } }
@@ -216,7 +219,7 @@ fun HistoryScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -226,7 +229,7 @@ fun HistoryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "History",
                                 style = MaterialTheme.typography.headlineMedium,
@@ -241,20 +244,29 @@ fun HistoryScreen(
                                 )
                             }
                         }
-                        Surface(
-                            color = if (hasActiveFilter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            IconButton(
-                                onClick = { showFilterSheet = true },
-                                modifier = Modifier.testTag("history_open_filters")
+                            HeaderThemeToggleSwitch(
+                                isDark = isDarkTheme,
+                                onToggle = onToggleTheme
+                            )
+                            Surface(
+                                color = if (hasActiveFilter) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)
                             ) {
-                                Icon(
-                                    Icons.Outlined.Tune,
-                                    contentDescription = "Filters and sorting",
-                                    tint = if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
+                                IconButton(
+                                    onClick = { showFilterSheet = true },
+                                    modifier = Modifier.testTag("history_open_filters")
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Tune,
+                                        contentDescription = "Filters and sorting",
+                                        tint = if (hasActiveFilter) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
                             }
                         }
                     }
@@ -653,14 +665,7 @@ fun HistoryScreen(
             confirmButton = {
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let { utcMillis ->
-                        val utcCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-                            timeInMillis = utcMillis
-                        }
-                        selectedDateKey = DayKey(
-                            year = utcCal.get(Calendar.YEAR),
-                            month = utcCal.get(Calendar.MONTH) + 1,
-                            day = utcCal.get(Calendar.DAY_OF_MONTH)
-                        )
+                        selectedDateKey = DateTimeUtils.fromDatePickerUtcMillisToDayKey(utcMillis)
                         selectedMonth = null
                     }
                     showDatePicker = false

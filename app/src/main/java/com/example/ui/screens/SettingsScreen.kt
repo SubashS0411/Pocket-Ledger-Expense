@@ -19,24 +19,32 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,15 +58,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.preferences.ThemeMode
 import com.example.domain.DateTimeUtils
+import com.example.ui.components.HeaderThemeToggleSwitch
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SegmentedPillControl
+import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.viewmodel.CloudSyncState
+import com.example.ui.viewmodel.StorageDiagnostics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -83,6 +95,14 @@ fun SettingsScreen(
     syncState: CloudSyncState = CloudSyncState.Idle,
     onSyncNow: () -> Unit = {},
     onSignOut: () -> Unit = {},
+    budgetNotificationsEnabled: Boolean = true,
+    hasNotificationPermission: Boolean = true,
+    onToggleBudgetNotifications: (Boolean) -> Unit = {},
+    storageDiagnostics: StorageDiagnostics = StorageDiagnostics(),
+    onRefreshDiagnostics: () -> Unit = {},
+    onRunStorageSelfTest: () -> Unit = {},
+    isDarkTheme: Boolean = false,
+    onToggleTheme: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -149,7 +169,7 @@ fun SettingsScreen(
 
     val recordLabel = if (expenseCount == 1) "1 record" else "$expenseCount records"
     val budgetLabel = if (budgetCount == 1) "1 limit configured" else "$budgetCount limits configured"
-    val templateLabel = if (templateCount == 1) "1 prefill shortcut" else "$templateCount prefill shortcuts"
+    val templateLabel = if (templateCount == 1) "1 one-tap preset" else "$templateCount one-tap presets"
 
     Box(
         modifier = modifier
@@ -161,15 +181,25 @@ fun SettingsScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    HeaderThemeToggleSwitch(
+                        isDark = isDarkTheme,
+                        onToggle = onToggleTheme
+                    )
+                }
             }
 
             // Account & Cloud Sync (Firestore)
@@ -294,6 +324,46 @@ fun SettingsScreen(
                 }
             }
 
+            // Budget Alert Notifications Toggle
+            item {
+                LedgerCard(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CircularSettingsIcon(
+                            icon = Icons.Outlined.NotificationsActive,
+                            fg = if (budgetNotificationsEnabled && hasNotificationPermission) semantic.success else semantic.budgetWarning,
+                            bg = (if (budgetNotificationsEnabled && hasNotificationPermission) semantic.success else semantic.budgetWarning).copy(alpha = 0.14f)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Budget Alert Notifications",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = when {
+                                    !budgetNotificationsEnabled -> "Muted · in-app banners still appear on Budget tab"
+                                    !hasNotificationPermission -> "Tap switch to grant Android notification permission"
+                                    else -> "Notify at 80% warning and 100% exceeded INR limits"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = budgetNotificationsEnabled && hasNotificationPermission,
+                            onCheckedChange = onToggleBudgetNotifications,
+                            modifier = Modifier.testTag("settings_budget_alerts_switch")
+                        )
+                    }
+                }
+            }
+
             // Organize Ledger
             item { SectionHeader(title = "Organize") }
             item {
@@ -370,6 +440,17 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+
+            // Storage & Sync Diagnostics (live on-device Room + Firestore verification)
+            item { SectionHeader(title = "Storage & Sync Diagnostics") }
+            item {
+                StorageDiagnosticsCard(
+                    diagnostics = storageDiagnostics,
+                    flowExpenseCount = expenseCount,
+                    onRefresh = onRefreshDiagnostics,
+                    onRunSelfTest = onRunStorageSelfTest
+                )
             }
 
             // Explicit Android Auto Backup & Privacy Policy Card
@@ -473,6 +554,184 @@ private fun SettingsActionRow(
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
+        )
+    }
+}
+
+@Composable
+private fun StorageDiagnosticsCard(
+    diagnostics: StorageDiagnostics,
+    flowExpenseCount: Int,
+    onRefresh: () -> Unit,
+    onRunSelfTest: () -> Unit
+) {
+    val semantic = LocalLedgerColors.current
+    val direct = diagnostics.directDbCounts
+    val countMismatch = direct.expenses != flowExpenseCount
+
+    fun formatStamp(millis: Long?): String =
+        millis?.let { " · ${DateTimeUtils.formatTime(it)}" }.orEmpty()
+
+    LedgerCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_diagnostics_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularSettingsIcon(
+                    icon = Icons.Outlined.BugReport,
+                    fg = MaterialTheme.colorScheme.primary,
+                    bg = MaterialTheme.colorScheme.primaryContainer
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Room v${diagnostics.roomVersion} & Firestore Probe",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Verify local SQLite rows & live cloud write/read-back",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    DiagnosticRow(
+                        label = "Direct SQLite",
+                        value = "${direct.expenses} exp · ${direct.budgets} bud · ${direct.templates} tpl · ${direct.categories} cat"
+                    )
+                    DiagnosticRow(
+                        label = "UI StateFlow",
+                        value = "$flowExpenseCount exp${if (countMismatch) " (mismatch!)" else " (in sync)"}",
+                        valueColor = if (countMismatch) semantic.budgetOver else semantic.success
+                    )
+                    DiagnosticRow(
+                        label = "Auth UID",
+                        value = diagnostics.authUid?.take(14)?.let { "$it..." } ?: "Not signed in"
+                    )
+                    if (diagnostics.databaseId.isNotBlank()) {
+                        DiagnosticRow(
+                            label = "Firestore DB",
+                            value = diagnostics.databaseId.take(22) + if (diagnostics.databaseId.length > 22) "..." else ""
+                        )
+                    }
+                    DiagnosticRow(
+                        label = "Last Local Write",
+                        value = "${diagnostics.lastLocalWriteStatus}${formatStamp(diagnostics.lastLocalWriteAtMillis)}"
+                    )
+                    DiagnosticRow(
+                        label = "Last Cloud Write",
+                        value = "${diagnostics.lastCloudWriteStatus}${formatStamp(diagnostics.lastCloudWriteAtMillis)}",
+                        valueColor = if (diagnostics.lastCloudWriteStatus.contains("failed", ignoreCase = true)) {
+                            semantic.budgetOver
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+            }
+
+            diagnostics.selfTestResult?.let { result ->
+                val resultColor = if (diagnostics.selfTestIsError) semantic.budgetOver else semantic.success
+                Surface(
+                    color = resultColor.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("diagnostics_selftest_result")
+                ) {
+                    Text(
+                        text = result,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        color = resultColor,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = !diagnostics.isRunningSelfTest,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("diagnostics_refresh_button")
+                ) {
+                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Refresh")
+                }
+                Button(
+                    onClick = onRunSelfTest,
+                    enabled = !diagnostics.isRunningSelfTest,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .testTag("diagnostics_selftest_button")
+                ) {
+                    if (diagnostics.isRunningSelfTest) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Testing...")
+                    } else {
+                        Text("Run Storage Self-Test")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiagnosticRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 8.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFamily = JetBrainsMonoFontFamily,
+                fontWeight = FontWeight.Medium
+            ),
+            color = valueColor
         )
     }
 }

@@ -99,7 +99,7 @@ data class LedgerSemanticColors(
 
     fun budgetColor(utilizationPercent: Float): Color = when {
         utilizationPercent >= 100f -> budgetOver
-        utilizationPercent >= 75f -> budgetWarning
+        utilizationPercent >= 80f -> budgetWarning
         else -> budgetSafe
     }
 }

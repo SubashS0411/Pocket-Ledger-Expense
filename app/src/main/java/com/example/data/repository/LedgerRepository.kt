@@ -8,6 +8,7 @@ import com.example.data.local.entity.CategoryType
 import com.example.data.local.entity.ExpenseEntity
 import com.example.data.local.entity.ExpenseTemplateEntity
 import com.example.data.local.seed.DefaultCategories
+import com.example.data.local.seed.StarterCollegeTemplates
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -16,6 +17,13 @@ sealed interface DeleteCategoryResult {
     data object ArchivedBecauseInUse : DeleteCategoryResult
     data object CannotDeleteDefault : DeleteCategoryResult
 }
+
+data class DirectDbCounts(
+    val expenses: Int,
+    val categories: Int,
+    val budgets: Int,
+    val templates: Int
+)
 
 class LedgerRepository(private val database: PocketLedgerDatabase) {
 
@@ -32,6 +40,13 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
     suspend fun ensureDefaultCategoriesSeeded() {
         categoryDao.insertAllIgnore(DefaultCategories.all)
     }
+
+    suspend fun getDirectTableCounts(): DirectDbCounts = DirectDbCounts(
+        expenses = expenseDao.getAll().size,
+        categories = categoryDao.countAll(),
+        budgets = budgetDao.getAll().size,
+        templates = templateDao.getAll().size
+    )
 
     // ---- Expenses ----
 
@@ -50,7 +65,8 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
             expense.copy(currencyCode = expense.currencyCode.ifBlank { "INR" })
         }
         expenseDao.upsert(enriched)
-        return enriched
+        return expenseDao.getById(enriched.id)
+            ?: throw IllegalStateException("Local Room read-back failed for expense ${enriched.id}.")
     }
 
     suspend fun deleteExpense(expense: ExpenseEntity) {
@@ -167,7 +183,66 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
             )
         }
         budgetDao.upsert(entity)
-        return Result.success(entity)
+        val verified = budgetDao.getForMonthAndCategory(year, month, categoryId)
+            ?: return Result.failure(IllegalStateException("Local Room read-back failed for budget $periodId."))
+        return Result.success(verified)
+    }
+
+    suspend fun copyBudgetsFromMonth(
+        sourceYear: Int,
+        sourceMonth: Int,
+        targetYear: Int,
+        targetMonth: Int,
+        overwriteExisting: Boolean
+    ): Result<List<Pair<BudgetEntity, Boolean>>> {
+        return try {
+            val copied = database.withTransaction {
+                val all = budgetDao.getAll()
+                val sourceBudgets = all.filter { it.year == sourceYear && it.month == sourceMonth }
+                if (sourceBudgets.isEmpty()) {
+                    return@withTransaction emptyList<Pair<BudgetEntity, Boolean>>()
+                }
+                val now = System.currentTimeMillis()
+                val periodId = BudgetEntity.formatPeriodId(targetYear, targetMonth)
+                val results = mutableListOf<Pair<BudgetEntity, Boolean>>()
+                sourceBudgets.forEach { src ->
+                    val existing = budgetDao.getForMonthAndCategory(targetYear, targetMonth, src.categoryId)
+                    when {
+                        existing == null -> {
+                            val entity = BudgetEntity(
+                                id = UUID.randomUUID().toString(),
+                                categoryId = src.categoryId,
+                                year = targetYear,
+                                month = targetMonth,
+                                budgetAmountPaise = src.budgetAmountPaise,
+                                createdAt = now,
+                                updatedAt = now,
+                                periodId = periodId
+                            )
+                            budgetDao.upsert(entity)
+                            results.add(entity to false)
+                        }
+                        overwriteExisting -> {
+                            val updated = existing.copy(
+                                budgetAmountPaise = src.budgetAmountPaise,
+                                updatedAt = now,
+                                periodId = periodId
+                            )
+                            budgetDao.upsert(updated)
+                            results.add(updated to true)
+                        }
+                    }
+                }
+                results
+            }
+            if (copied.isEmpty()) {
+                Result.failure(IllegalStateException("No budgets to copy for this month."))
+            } else {
+                Result.success(copied)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun deleteBudget(id: String) {
@@ -178,10 +253,31 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
         budgetDao.upsert(budget)
     }
 
-    // ---- Expense Templates (prefill-only; never auto-creates transactions) ----
+    // ---- Expense Templates (one-tap quick log + long-press override) ----
+
+    suspend fun getAllTemplates(): List<ExpenseTemplateEntity> = templateDao.getAll()
 
     suspend fun saveTemplate(template: ExpenseTemplateEntity) {
         templateDao.upsert(template)
+        templateDao.getById(template.id)
+            ?: throw IllegalStateException("Local Room read-back failed for template ${template.id}.")
+    }
+
+    /**
+     * Inserts only starter college preset templates whose IDs are not already stored locally.
+     * Never overwrites user-customized starter templates.
+     * Returns the list of newly inserted templates so the caller can sync them to Firestore.
+     */
+    suspend fun restoreMissingStarterTemplates(
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<ExpenseTemplateEntity> {
+        ensureDefaultCategoriesSeeded()
+        val existingIds = templateDao.getAll().map { it.id }.toSet()
+        val missing = StarterCollegeTemplates.defaults(nowMillis).filter { it.id !in existingIds }
+        if (missing.isNotEmpty()) {
+            templateDao.insertAllIgnore(missing)
+        }
+        return missing
     }
 
     suspend fun deleteTemplate(id: String) {

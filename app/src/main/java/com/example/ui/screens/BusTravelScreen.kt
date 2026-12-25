@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -91,6 +92,7 @@ fun BusTravelScreen(
     templates: List<ExpenseTemplateEntity>,
     externalError: String? = null,
     isSaving: Boolean = false,
+    onClearError: () -> Unit = {},
     onSave: (expense: ExpenseEntity, saveAsTemplate: ExpenseTemplateEntity?) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -304,6 +306,7 @@ fun BusTravelScreen(
                                                 createdFromTemplate = true
                                             }
                                             errorMessage = null
+                                            onClearError()
                                         },
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (isMatch) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
@@ -353,6 +356,7 @@ fun BusTravelScreen(
                                     if (next.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
                                         amountInput = next
                                         errorMessage = null
+                                        onClearError()
                                     }
                                 },
                                 label = { Text("Enter bus fare") },
@@ -382,6 +386,7 @@ fun BusTravelScreen(
                                         onClick = {
                                             amountInput = fare
                                             errorMessage = null
+                                            onClearError()
                                         },
                                         label = { Text("₹$fare", fontFamily = JetBrainsMonoFontFamily) },
                                         modifier = Modifier.testTag("bus_fare_$fare")
@@ -669,7 +674,18 @@ fun BusTravelScreen(
                             .testTag("bus_save_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Save Bus Journey", style = MaterialTheme.typography.titleSmall)
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (isSaving) "Saving..." else "Save Bus Journey",
+                            style = MaterialTheme.typography.titleSmall
+                        )
                     }
                 }
             }

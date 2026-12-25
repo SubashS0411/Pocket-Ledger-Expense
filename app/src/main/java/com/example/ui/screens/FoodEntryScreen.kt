@@ -31,6 +31,7 @@ import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.CalendarToday
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -94,6 +95,7 @@ fun FoodEntryScreen(
     initialSubcategoryId: String? = null,
     externalError: String? = null,
     isSaving: Boolean = false,
+    onClearError: () -> Unit = {},
     onSave: (expense: ExpenseEntity, saveAsTemplate: ExpenseTemplateEntity?) -> Unit,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -275,6 +277,7 @@ fun FoodEntryScreen(
                                     if (next.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
                                         amountInput = next
                                         errorMessage = null
+                                        onClearError()
                                     }
                                 },
                                 label = { Text("Enter amount") },
@@ -304,6 +307,7 @@ fun FoodEntryScreen(
                                         onClick = {
                                             amountInput = amt
                                             errorMessage = null
+                                            onClearError()
                                         },
                                         label = { Text("₹$amt", fontFamily = JetBrainsMonoFontFamily) },
                                         modifier = Modifier.testTag("food_amt_$amt")
@@ -476,7 +480,18 @@ fun FoodEntryScreen(
                             .testTag("food_save_button"),
                         shape = RoundedCornerShape(14.dp)
                     ) {
-                        Text("Save Meal Expense", style = MaterialTheme.typography.titleSmall)
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (isSaving) "Saving..." else "Save Meal Expense",
+                            style = MaterialTheme.typography.titleSmall
+                        )
                     }
                 }
             }

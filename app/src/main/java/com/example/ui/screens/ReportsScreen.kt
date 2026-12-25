@@ -63,6 +63,7 @@ import com.example.ui.components.BudgetProgressCard
 import com.example.ui.components.BudgetRingGaugeCard
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.EmptyLedgerState
+import com.example.ui.components.HeaderThemeToggleSwitch
 import com.example.ui.components.InteractiveDonutChart
 import com.example.ui.components.Isometric3DBarChart
 import com.example.ui.components.LedgerCard
@@ -96,6 +97,8 @@ fun ReportsScreen(
     healthState: HealthScoreUiState = HealthScoreUiState.Idle,
     onRunHealthCheck: () -> Unit = {},
     onOpenAssistant: () -> Unit = {},
+    isDarkTheme: Boolean = false,
+    onToggleTheme: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var chartMode by remember { mutableStateOf(ChartViewMode.DONUT) }
@@ -125,65 +128,76 @@ fun ReportsScreen(
             modifier = Modifier
                 .widthIn(max = 720.dp)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 28.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Title & Month Switcher
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Reports",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        Text(
+                            text = "Reports",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            IconButton(
-                                onClick = onOpenAssistant,
-                                modifier = Modifier.testTag("reports_assistant_button")
+                            HeaderThemeToggleSwitch(
+                                isDark = isDarkTheme,
+                                onToggle = onToggleTheme
+                            )
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = "Open Budget Assistant",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                IconButton(
+                                    onClick = onOpenAssistant,
+                                    modifier = Modifier.testTag("reports_assistant_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = "Open Budget Assistant",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { onSelectMonth(summary.selectedMonth.previousMonth()) },
-                                    modifier = Modifier.testTag("reports_prev_month")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous month")
-                                }
-                                Text(
-                                    text = summary.selectedMonth.shortLabel(),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                IconButton(
-                                    onClick = { onSelectMonth(summary.selectedMonth.nextMonth()) },
-                                    modifier = Modifier.testTag("reports_next_month")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next month")
-                                }
+                            IconButton(
+                                onClick = { onSelectMonth(summary.selectedMonth.previousMonth()) },
+                                modifier = Modifier.testTag("reports_prev_month")
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "Previous month")
+                            }
+                            Text(
+                                text = summary.selectedMonth.displayLabel(),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            IconButton(
+                                onClick = { onSelectMonth(summary.selectedMonth.nextMonth()) },
+                                modifier = Modifier.testTag("reports_next_month")
+                            ) {
+                                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = "Next month")
                             }
                         }
                     }

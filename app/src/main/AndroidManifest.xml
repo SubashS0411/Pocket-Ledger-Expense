@@ -4,6 +4,8 @@
 
     <!-- Required for Firebase AI Logic (Gemini chatbot and spending health scoring). Core ledger remains 100% offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Optional runtime permission (Android 13+) for approaching/exceeded INR budget alerts -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Explicit offline-first local privacy policy: android:allowBackup="false" disables Android Auto Backup to cloud -->
     <application

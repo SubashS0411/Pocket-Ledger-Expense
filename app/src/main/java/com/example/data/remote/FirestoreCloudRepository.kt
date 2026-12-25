@@ -619,4 +619,51 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
             Result.failure(e)
         }
     }
+
+    fun currentUserId(): String? = auth.currentUser?.uid
+
+    /**
+     * Performs a real create -> read-back -> delete probe under the authenticated user's
+     * expenses subcollection to verify auth, rules, App Check, and named DB connectivity.
+     */
+    suspend fun runSelfTestProbe(): Result<String> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/expenses/selftest"
+        return try {
+            val uid = requireUserId()
+            val now = System.currentTimeMillis()
+            val probeId = "selftest_$now"
+            val ref = userDoc(uid).collection("expenses").document(probeId)
+            docPath = ref.path
+            val probeExpense = ExpenseEntity(
+                id = probeId,
+                amountPaise = 100L,
+                categoryId = "cat_other",
+                spentAtEpochMillis = now,
+                timeZoneId = "Asia/Kolkata",
+                createdAtEpochMillis = now,
+                updatedAtEpochMillis = now,
+                paymentMethod = "Cash",
+                description = "Diagnostic probe",
+                currencyCode = "INR",
+                categoryNameSnapshot = "Other",
+                createdFromTemplate = false
+            )
+            ref.set(buildExpenseCreateMap(uid, probeExpense)).await()
+            val snap = ref.get().await()
+            if (!snap.exists()) {
+                return Result.failure(IllegalStateException("Write succeeded but read-back returned missing document."))
+            }
+            val readAmount = snap.getLong("amountPaise")
+            ref.delete().await()
+            if (readAmount != 100L) {
+                return Result.failure(IllegalStateException("Read-back amount mismatch: expected 100, got $readAmount."))
+            }
+            Result.success("Firestore OK (write + read-back + delete verified)")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
 }

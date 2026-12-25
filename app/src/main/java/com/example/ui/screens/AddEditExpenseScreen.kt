@@ -117,6 +117,7 @@ fun AddEditExpenseScreen(
     categorizeState: CategorizeUiState = CategorizeUiState.Idle,
     externalError: String? = null,
     isSaving: Boolean = false,
+    onClearError: () -> Unit = {},
     onSmartCategorize: (String) -> Unit = {},
     onResetCategorize: () -> Unit = {},
     onSave: (ExpenseEntity, Boolean) -> Unit,
@@ -240,6 +241,7 @@ fun AddEditExpenseScreen(
         val nextPaise = currentPaise + (rupees * 100L)
         amountInput = MoneyUtils.paiseToPlainInput(nextPaise)
         amountError = null
+        onClearError()
     }
 
     fun applyTemplate(template: ExpenseTemplateEntity) {
@@ -253,6 +255,7 @@ fun AddEditExpenseScreen(
             destination = template.destination.orEmpty()
         }
         amountError = null
+        onClearError()
     }
 
     fun validateAndSave() {
@@ -385,6 +388,7 @@ fun AddEditExpenseScreen(
                                 if (next.length <= 12) {
                                     amountInput = next
                                     amountError = null
+                                    onClearError()
                                 }
                             },
                             singleLine = true,
@@ -992,7 +996,8 @@ fun AddEditExpenseScreen(
                     }
                 }
 
-                externalError?.let { msg ->
+                val inlineSaveError = amountError ?: dateError ?: externalError
+                inlineSaveError?.let { msg ->
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(12.dp),
@@ -1044,26 +1049,20 @@ fun AddEditExpenseScreen(
     }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = spentAtMillis)
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = DateTimeUtils.toDatePickerUtcMillis(spentAtMillis, tz)
+        )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { pickedUtcMillis ->
-                            val pickedCal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
-                                timeInMillis = pickedUtcMillis
-                            }
-                            val currentCal = DateTimeUtils.toCalendar(spentAtMillis, tz)
-                            val updatedCal = Calendar.getInstance(tz).apply {
-                                clear()
-                                set(Calendar.YEAR, pickedCal.get(Calendar.YEAR))
-                                set(Calendar.MONTH, pickedCal.get(Calendar.MONTH))
-                                set(Calendar.DAY_OF_MONTH, pickedCal.get(Calendar.DAY_OF_MONTH))
-                                set(Calendar.HOUR_OF_DAY, currentCal.get(Calendar.HOUR_OF_DAY))
-                                set(Calendar.MINUTE, currentCal.get(Calendar.MINUTE))
-                            }
-                            spentAtMillis = updatedCal.timeInMillis
+                            spentAtMillis = DateTimeUtils.fromDatePickerUtcMillis(
+                                pickedUtcMillis = pickedUtcMillis,
+                                existingLocalMillis = spentAtMillis,
+                                timeZone = tz
+                            )
                             arrivalAtMillis?.let { arr ->
                                 val arrCal = DateTimeUtils.toCalendar(arr, tz)
                                 arrivalAtMillis = DateTimeUtils.combineDateAndTime(
@@ -1074,6 +1073,7 @@ fun AddEditExpenseScreen(
                                 )
                             }
                             dateError = null
+                            onClearError()
                         }
                         showDatePicker = false
                     }

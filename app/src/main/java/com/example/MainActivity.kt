@@ -1,37 +1,32 @@
 package com.example
 
+import android.Manifest
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.History
@@ -40,6 +35,9 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -47,48 +45,46 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.key
-import androidx.compose.ui.platform.LocalContext
-import androidx.credentials.CredentialManager
 import com.example.ai.configureAppCheck
 import com.example.auth.signOut
 import com.example.data.local.PocketLedgerDatabase
 import com.example.data.local.entity.ExpenseEntity
 import com.example.data.local.entity.ExpenseTemplateEntity
+import com.example.data.local.seed.DefaultCategories
 import com.example.data.preferences.PreferencesManager
 import com.example.data.preferences.ThemeMode
 import com.example.data.remote.FirestoreCloudRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.LedgerRepository
-import com.example.data.local.seed.DefaultCategories
+import com.example.notifications.BudgetAlertNotifier
+import com.example.ui.components.QuickTemplateOverrideSheet
 import com.example.ui.screens.AddEditExpenseScreen
 import com.example.ui.screens.AiAssistantScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BudgetScreen
 import com.example.ui.screens.BusTravelScreen
 import com.example.ui.screens.FoodEntryScreen
 import com.example.ui.screens.HistoryScreen
@@ -99,10 +95,10 @@ import com.example.ui.screens.ManageTemplatesDialog
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.RestoreBackupDialog
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.PocketLedgerTheme
 import com.example.ui.viewmodel.AiAssistantViewModel
 import com.example.ui.viewmodel.LedgerViewModel
+import com.example.ui.viewmodel.UndoActionType
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -116,6 +112,7 @@ enum class MainTab(
 ) {
     HOME("home", R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home),
     HISTORY("history", R.string.nav_history, Icons.Filled.History, Icons.Outlined.History),
+    BUDGET("budget", R.string.nav_budget, Icons.Filled.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
     REPORTS("reports", R.string.nav_reports, Icons.Filled.BarChart, Icons.Outlined.BarChart),
     SETTINGS("settings", R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
 }
@@ -139,15 +136,20 @@ class MainActivity : ComponentActivity() {
         val repository = LedgerRepository(db)
         val backupRepository = BackupRepository(db)
         val prefsManager = PreferencesManager(applicationContext)
-        val firestore = FirebaseFirestore.getInstance(
-            applicationContext.getString(R.string.firestore_database_id)
-        )
+        val databaseId = applicationContext.getString(R.string.firestore_database_id)
+        val firestore = FirebaseFirestore.getInstance(databaseId)
         val cloudRepository = FirestoreCloudRepository(firestore)
 
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return LedgerViewModel(repository, backupRepository, prefsManager, cloudRepository) as T
+                return LedgerViewModel(
+                    repository = repository,
+                    backupRepository = backupRepository,
+                    preferencesManager = prefsManager,
+                    cloudRepository = cloudRepository,
+                    databaseId = databaseId
+                ) as T
             }
         }
 
@@ -221,6 +223,15 @@ private fun PocketLedgerApp(
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
+    val systemDark = isSystemInDarkTheme()
+    val isDarkTheme = when (themeMode) {
+        ThemeMode.SYSTEM -> systemDark
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val onToggleTheme: (Boolean) -> Unit = { enableDark ->
+        viewModel.setThemeMode(if (enableDark) ThemeMode.DARK else ThemeMode.LIGHT)
+    }
     val defaultPaymentMethod by viewModel.defaultPaymentMethod.collectAsStateWithLifecycle()
     val expenses by viewModel.expenses.collectAsStateWithLifecycle()
     val categories by viewModel.categories.collectAsStateWithLifecycle()
@@ -228,14 +239,50 @@ private fun PocketLedgerApp(
     val templates by viewModel.templates.collectAsStateWithLifecycle()
     val dashboardSummary by viewModel.dashboardSummary.collectAsStateWithLifecycle()
     val reportsSummary by viewModel.reportsSummary.collectAsStateWithLifecycle()
+    val budgetDashboardSummary by viewModel.budgetDashboardSummary.collectAsStateWithLifecycle()
+    val budgetNotificationsEnabled by viewModel.budgetNotificationsEnabled.collectAsStateWithLifecycle()
+    val storageDiagnostics by viewModel.storageDiagnostics.collectAsStateWithLifecycle()
     val selectedReportMonth by viewModel.selectedReportMonth.collectAsStateWithLifecycle()
     val restorePreview by viewModel.restorePreview.collectAsStateWithLifecycle()
     val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val activeLoggingTemplateId by viewModel.activeLoggingTemplateId.collectAsStateWithLifecycle()
 
     val chatMessages by aiViewModel.messages.collectAsStateWithLifecycle()
     val isChatBusy by aiViewModel.isChatBusy.collectAsStateWithLifecycle()
     val healthState by aiViewModel.healthState.collectAsStateWithLifecycle()
     val categorizeState by aiViewModel.categorizeState.collectAsStateWithLifecycle()
+
+    val alertNotifier = remember(context) { BudgetAlertNotifier(context.applicationContext) }
+    var hasNotificationPermission by remember { mutableStateOf(alertNotifier.hasNotificationPermission()) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotificationPermission = granted || alertNotifier.hasNotificationPermission()
+        if (granted) {
+            viewModel.setBudgetNotificationsEnabled(true)
+            viewModel.emitMessage("Budget alert notifications enabled")
+        } else {
+            viewModel.emitMessage("In-app budget banners stay active (notifications denied)", isError = false)
+        }
+    }
+
+    LaunchedEffect(viewModel, alertNotifier) {
+        viewModel.attachAlertNotifier(alertNotifier)
+        hasNotificationPermission = alertNotifier.hasNotificationPermission()
+    }
+
+    val handleToggleBudgetNotifications: (Boolean) -> Unit = { enable ->
+        if (enable) {
+            viewModel.setBudgetNotificationsEnabled(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !alertNotifier.hasNotificationPermission()) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                hasNotificationPermission = alertNotifier.hasNotificationPermission()
+            }
+        } else {
+            viewModel.setBudgetNotificationsEnabled(false)
+        }
+    }
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
     var formRequest by remember { mutableStateOf<ExpenseFormRequest?>(null) }
@@ -247,6 +294,7 @@ private fun PocketLedgerApp(
     var showBudgetsDialog by remember { mutableStateOf(false) }
     var showCategoriesDialog by remember { mutableStateOf(false) }
     var showTemplatesDialog by remember { mutableStateOf(false) }
+    var quickEditTemplate by remember { mutableStateOf<ExpenseTemplateEntity?>(null) }
     var isSavingExpense by remember { mutableStateOf(false) }
     var saveFormError by remember { mutableStateOf<String?>(null) }
 
@@ -258,10 +306,13 @@ private fun PocketLedgerApp(
             val result = snackbarHostState.showSnackbar(
                 message = event.message,
                 actionLabel = if (undo != null) "Undo" else null,
-                duration = if (event.isError) SnackbarDuration.Long else SnackbarDuration.Short
+                duration = if (event.isError || undo != null) SnackbarDuration.Long else SnackbarDuration.Short
             )
             if (result == SnackbarResult.ActionPerformed && undo != null) {
-                viewModel.restoreDeletedExpense(undo)
+                when (event.undoActionType) {
+                    UndoActionType.DELETE_LOGGED -> viewModel.undoLoggedExpense(undo)
+                    UndoActionType.RESTORE_DELETED -> viewModel.restoreDeletedExpense(undo)
+                }
             }
         }
     }
@@ -282,6 +333,7 @@ private fun PocketLedgerApp(
             templates = templates,
             externalError = saveFormError,
             isSaving = isSavingExpense,
+            onClearError = { saveFormError = null },
             onSave = { expense, tpl ->
                 isSavingExpense = true
                 saveFormError = null
@@ -307,6 +359,7 @@ private fun PocketLedgerApp(
             initialSubcategoryId = foodScreenInitialSubId,
             externalError = saveFormError,
             isSaving = isSavingExpense,
+            onClearError = { saveFormError = null },
             onSave = { expense, tpl ->
                 isSavingExpense = true
                 saveFormError = null
@@ -341,6 +394,7 @@ private fun PocketLedgerApp(
             categorizeState = categorizeState,
             externalError = saveFormError,
             isSaving = isSavingExpense,
+            onClearError = { saveFormError = null },
             onSmartCategorize = { note -> aiViewModel.suggestCategoryForExpense(note, categories) },
             onResetCategorize = { aiViewModel.resetCategorizeState() },
             onSave = { entity, isEdit ->
@@ -382,34 +436,61 @@ private fun PocketLedgerApp(
                 containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 floatingActionButton = {
-                    if (useNavigationRail) {
-                        FloatingActionButton(
-                            onClick = {
-                                aiViewModel.resetCategorizeState()
-                                formRequest = ExpenseFormRequest()
-                            },
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                            shape = CircleShape,
-                            modifier = Modifier.testTag("fab_add_expense")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Add,
-                                contentDescription = stringResource(R.string.cd_add_expense)
-                            )
-                        }
+                    FloatingActionButton(
+                        onClick = {
+                            saveFormError = null
+                            aiViewModel.resetCategorizeState()
+                            formRequest = ExpenseFormRequest()
+                        },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        shape = CircleShape,
+                        modifier = Modifier.testTag("fab_add_expense")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Add,
+                            contentDescription = stringResource(R.string.cd_add_expense)
+                        )
                     }
                 },
                 bottomBar = {
                     if (!useNavigationRail) {
-                        CenteredActionBottomBar(
-                            currentTab = currentTab,
-                            onSelectTab = { currentTab = it },
-                            onAddClick = {
-                                aiViewModel.resetCategorizeState()
-                                formRequest = ExpenseFormRequest()
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
+                            MainTab.entries.forEach { tab ->
+                                val selected = currentTab == tab
+                                NavigationBarItem(
+                                    selected = selected,
+                                    onClick = { currentTab = tab },
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                            contentDescription = stringResource(tab.labelRes)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = stringResource(tab.labelRes),
+                                            maxLines = 1,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                            )
+                                        )
+                                    },
+                                    colors = NavigationBarItemDefaults.colors(
+                                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                    ),
+                                    modifier = Modifier.testTag("nav_${tab.route}")
+                                )
                             }
-                        )
+                        }
                     }
                 }
             ) { innerPadding ->
@@ -447,16 +528,24 @@ private fun PocketLedgerApp(
                             expenses = expenses,
                             categories = categories,
                             templates = templates,
+                            budgetAlertCount = budgetDashboardSummary.activeAlerts.size,
+                            hasExceededBudget = budgetDashboardSummary.exceededCount > 0,
                             onAddExpense = {
+                                saveFormError = null
                                 aiViewModel.resetCategorizeState()
                                 formRequest = ExpenseFormRequest()
                             },
-                            onAddBusExpense = { showBusScreen = true },
+                            onAddBusExpense = {
+                                saveFormError = null
+                                showBusScreen = true
+                            },
                             onAddFoodScreen = { subId ->
+                                saveFormError = null
                                 foodScreenInitialSubId = subId
                                 showFoodScreen = true
                             },
                             onAddXeroxExpense = {
+                                saveFormError = null
                                 aiViewModel.resetCategorizeState()
                                 formRequest = ExpenseFormRequest(
                                     initialCategoryId = DefaultCategories.EDUCATION,
@@ -464,35 +553,67 @@ private fun PocketLedgerApp(
                                 )
                             },
                             onUseTemplate = { tpl ->
-                                aiViewModel.resetCategorizeState()
-                                formRequest = ExpenseFormRequest(initialTemplate = tpl)
+                                viewModel.logExpenseFromTemplate(tpl)
                             },
+                            onLongPressTemplate = { tpl ->
+                                quickEditTemplate = tpl
+                            },
+                            onManageTemplates = {
+                                showTemplatesDialog = true
+                            },
+                            activeLoggingTemplateId = activeLoggingTemplateId,
                             onEditExpense = { exp ->
+                                saveFormError = null
                                 aiViewModel.resetCategorizeState()
                                 formRequest = ExpenseFormRequest(existingExpense = exp)
                             },
                             onSeeAllHistory = { currentTab = MainTab.HISTORY },
-                            onOpenBudgetSettings = { showBudgetsDialog = true },
-                            onOpenAssistant = { showAssistantScreen = true }
+                            onOpenBudgetSettings = { currentTab = MainTab.BUDGET },
+                            onOpenAssistant = { showAssistantScreen = true },
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = onToggleTheme
                         )
 
                         MainTab.HISTORY -> HistoryScreen(
                             expenses = expenses,
                             categories = categories,
                             onEditExpense = { exp ->
+                                saveFormError = null
                                 aiViewModel.resetCategorizeState()
                                 formRequest = ExpenseFormRequest(existingExpense = exp)
                             },
-                            onDeleteExpense = { viewModel.deleteExpense(it) }
+                            onDeleteExpense = { viewModel.deleteExpense(it) },
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = onToggleTheme
+                        )
+
+                        MainTab.BUDGET -> BudgetScreen(
+                            summary = budgetDashboardSummary,
+                            categories = categories,
+                            notificationsEnabled = budgetNotificationsEnabled,
+                            hasNotificationPermission = hasNotificationPermission,
+                            onSelectMonth = { viewModel.selectReportMonth(it) },
+                            onToggleNotifications = handleToggleBudgetNotifications,
+                            onSaveBudget = { year, month, catId, paise, onStatus ->
+                                viewModel.saveBudget(year, month, catId, paise, onStatus = onStatus)
+                            },
+                            onDeleteBudget = { id, onStatus -> viewModel.deleteBudget(id, onStatus) },
+                            onCopyPreviousMonth = { overwrite, onStatus ->
+                                viewModel.copyPreviousMonthBudgets(overwrite, onStatus)
+                            },
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = onToggleTheme
                         )
 
                         MainTab.REPORTS -> ReportsScreen(
                             summary = reportsSummary,
                             onSelectMonth = { viewModel.selectReportMonth(it) },
-                            onManageBudgets = { showBudgetsDialog = true },
+                            onManageBudgets = { currentTab = MainTab.BUDGET },
                             healthState = healthState,
                             onRunHealthCheck = { aiViewModel.evaluateSpendingHealth(reportsSummary) },
-                            onOpenAssistant = { showAssistantScreen = true }
+                            onOpenAssistant = { showAssistantScreen = true },
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = onToggleTheme
                         )
 
                         MainTab.SETTINGS -> SettingsScreen(
@@ -518,7 +639,15 @@ private fun PocketLedgerApp(
                                     credentialManager = credentialManager,
                                     scope = scope
                                 )
-                            }
+                            },
+                            budgetNotificationsEnabled = budgetNotificationsEnabled,
+                            hasNotificationPermission = hasNotificationPermission,
+                            onToggleBudgetNotifications = handleToggleBudgetNotifications,
+                            storageDiagnostics = storageDiagnostics,
+                            onRefreshDiagnostics = { viewModel.refreshDiagnostics() },
+                            onRunStorageSelfTest = { viewModel.runStorageSelfTest() },
+                            isDarkTheme = isDarkTheme,
+                            onToggleTheme = onToggleTheme
                         )
                     }
                 }
@@ -564,7 +693,38 @@ private fun PocketLedgerApp(
             categories = categories,
             onSaveTemplate = { tpl, onStatus -> viewModel.saveTemplate(tpl, onStatus) },
             onDeleteTemplate = { id, onStatus -> viewModel.deleteTemplate(id, onStatus) },
+            onRestoreStarterTemplates = { onStatus -> viewModel.restoreStarterTemplates(onStatus) },
             onDismiss = { showTemplatesDialog = false }
+        )
+    }
+
+    quickEditTemplate?.let { tpl ->
+        val categoriesById = remember(categories) { categories.associateBy { it.id } }
+        QuickTemplateOverrideSheet(
+            template = tpl,
+            categoriesById = categoriesById,
+            defaultPaymentMethod = defaultPaymentMethod,
+            isSaving = activeLoggingTemplateId == tpl.id,
+            onLogOnce = { amountPaise, paymentMethod, note ->
+                viewModel.logExpenseFromTemplate(
+                    template = tpl,
+                    overrideAmountPaise = amountPaise,
+                    overridePaymentMethod = paymentMethod,
+                    overrideNote = note
+                ) { savedLocally, _ ->
+                    if (savedLocally) {
+                        quickEditTemplate = null
+                    }
+                }
+            },
+            onUpdateDefault = { updated ->
+                viewModel.saveTemplate(updated) { _, isErr ->
+                    if (!isErr) {
+                        quickEditTemplate = null
+                    }
+                }
+            },
+            onDismiss = { quickEditTemplate = null }
         )
     }
 
@@ -573,134 +733,6 @@ private fun PocketLedgerApp(
             preview = preview,
             onConfirmRestore = { mode -> viewModel.confirmRestore(mode) },
             onDismiss = { viewModel.dismissRestorePreview() }
-        )
-    }
-}
-
-/**
- * Sleek bottom navigation bar featuring a centered forest-teal circular '+' button
- * flanked symmetrically by Home/History and Reports/Settings.
- */
-@Composable
-private fun CenteredActionBottomBar(
-    currentTab: MainTab,
-    onSelectTab: (MainTab) -> Unit,
-    onAddClick: () -> Unit
-) {
-    val isDark = LocalLedgerColors.current.isDark
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(
-                if (!isDark) {
-                    Modifier.shadow(
-                        elevation = 12.dp,
-                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                        ambientColor = Color(0x12192923),
-                        spotColor = Color(0x16192923)
-                    )
-                } else Modifier
-            ),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        tonalElevation = if (isDark) 4.dp else 0.dp
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceAround,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BottomTabItem(
-                tab = MainTab.HOME,
-                selected = currentTab == MainTab.HOME,
-                onClick = { onSelectTab(MainTab.HOME) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomTabItem(
-                tab = MainTab.HISTORY,
-                selected = currentTab == MainTab.HISTORY,
-                onClick = { onSelectTab(MainTab.HISTORY) },
-                modifier = Modifier.weight(1f)
-            )
-
-            // Centered elevated '+' Add Expense button
-            Box(
-                modifier = Modifier
-                    .padding(horizontal = 4.dp)
-                    .offset(y = (-6).dp)
-                    .size(54.dp)
-                    .shadow(
-                        elevation = 10.dp,
-                        shape = CircleShape,
-                        ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                        spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-                    )
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary)
-                    .clickable(onClick = onAddClick)
-                    .testTag("fab_add_expense"),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Add,
-                    contentDescription = stringResource(R.string.cd_add_expense),
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-
-            BottomTabItem(
-                tab = MainTab.REPORTS,
-                selected = currentTab == MainTab.REPORTS,
-                onClick = { onSelectTab(MainTab.REPORTS) },
-                modifier = Modifier.weight(1f)
-            )
-            BottomTabItem(
-                tab = MainTab.SETTINGS,
-                selected = currentTab == MainTab.SETTINGS,
-                onClick = { onSelectTab(MainTab.SETTINGS) },
-                modifier = Modifier.weight(1f)
-            )
-        }
-    }
-}
-
-@Composable
-private fun BottomTabItem(
-    tab: MainTab,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant
-
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp)
-            .testTag("nav_${tab.route}"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-            contentDescription = stringResource(tab.labelRes),
-            tint = if (selected) activeColor else inactiveColor,
-            modifier = Modifier.size(23.dp)
-        )
-        Spacer(Modifier.height(3.dp))
-        Text(
-            text = stringResource(tab.labelRes),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
-            ),
-            color = if (selected) activeColor else inactiveColor,
-            maxLines = 1
         )
     }
 }
