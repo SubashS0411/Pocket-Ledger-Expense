@@ -53,6 +53,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +93,12 @@ enum class HistorySortMode(val label: String) {
     LOWEST("Lowest ₹")
 }
 
+data class HistoryFilterRequest(
+    val categoryId: String?,
+    val month: YearMonthKey?,
+    val token: Long
+)
+
 private const val PAGE_SIZE = 30
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -101,6 +108,8 @@ fun HistoryScreen(
     categories: List<CategoryEntity>,
     onEditExpense: (ExpenseEntity) -> Unit,
     onDeleteExpense: (ExpenseEntity) -> Unit,
+    pendingFilterRequest: HistoryFilterRequest? = null,
+    onFilterRequestConsumed: () -> Unit = {},
     isDarkTheme: Boolean = false,
     onToggleTheme: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
@@ -129,6 +138,18 @@ fun HistoryScreen(
     var showFilterSheet by remember { mutableStateOf(false) }
     var selectedDetailExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
     var expensePendingDelete by remember { mutableStateOf<ExpenseEntity?>(null) }
+
+    LaunchedEffect(pendingFilterRequest?.token) {
+        val req = pendingFilterRequest ?: return@LaunchedEffect
+        searchQuery = ""
+        selectedCategoryId = req.categoryId
+        selectedMonth = req.month
+        selectedDateKey = null
+        minAmountInput = ""
+        maxAmountInput = ""
+        visibleLimit = PAGE_SIZE
+        onFilterRequestConsumed()
+    }
 
     val nowMillis = remember { System.currentTimeMillis() }
 

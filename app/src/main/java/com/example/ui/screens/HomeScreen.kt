@@ -68,9 +68,11 @@ import com.example.data.local.seed.DefaultCategories
 import com.example.domain.DashboardSummary
 import com.example.domain.DateTimeUtils
 import com.example.domain.MoneyUtils
+import com.example.domain.YearMonthKey
 import com.example.ui.components.BudgetRingGaugeCard
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.CategoryIcons
+import com.example.ui.components.CompactMonthlyBreakdownCard
 import com.example.ui.components.EmptyLedgerState
 import com.example.ui.components.ExpenseListItem
 import com.example.ui.components.HeaderThemeToggleSwitch
@@ -99,6 +101,8 @@ fun HomeScreen(
     activeLoggingTemplateId: String? = null,
     onEditExpense: (ExpenseEntity) -> Unit,
     onSeeAllHistory: () -> Unit,
+    onOpenReports: () -> Unit = {},
+    onViewCategoryInHistory: (categoryId: String, month: YearMonthKey) -> Unit = { _, _ -> },
     onOpenBudgetSettings: () -> Unit,
     onOpenAssistant: () -> Unit = {},
     budgetAlertCount: Int = 0,
@@ -658,44 +662,17 @@ fun HomeScreen(
                 }
             }
 
-            // Category Summary Cards
-            if (summary.categoryTotalsMonth.isNotEmpty()) {
+            // Compact Monthly Category Breakdown Card (Mini Donut + Budget-Marked Bars)
+            if (summary.categoryBreakdownsMonth.isNotEmpty()) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        SectionHeader(title = "This Month by Category")
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            summary.categoryTotalsMonth.forEach { catTotal ->
-                                LedgerCard(modifier = Modifier.widthIn(min = 132.dp)) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
-                                        CategoryIconBadge(
-                                            mainCategoryId = catTotal.categoryId,
-                                            iconKey = catTotal.icon,
-                                            sizeDp = 38
-                                        )
-                                        Spacer(Modifier.height(10.dp))
-                                        Text(
-                                            text = catTotal.categoryName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = MoneyUtils.formatInr(catTotal.totalPaise, includeDecimals = false),
-                                            style = MaterialTheme.typography.titleMedium.copy(
-                                                fontFamily = JetBrainsMonoFontFamily,
-                                                fontWeight = FontWeight.Bold
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                }
-                            }
+                    CompactMonthlyBreakdownCard(
+                        breakdowns = summary.categoryBreakdownsMonth,
+                        totalPaise = summary.monthPaise,
+                        onOpenFullReport = onOpenReports,
+                        onCategoryClick = { catId ->
+                            onViewCategoryInHistory(catId, summary.currentMonth)
                         }
-                    }
+                    )
                 }
             }
 

@@ -16,6 +16,26 @@ data class CategoryTotal(
     val transactionCount: Int
 )
 
+data class SubcategoryTotal(
+    val subcategoryId: String?,
+    val label: String,
+    val icon: String,
+    val totalPaise: Long,
+    val percentageWithinCategory: Float,
+    val transactionCount: Int
+)
+
+data class CategoryBreakdownItem(
+    val categoryTotal: CategoryTotal,
+    val budgetLimitPaise: Long? = null,
+    val utilizationPercent: Float? = null,
+    val isNearLimit: Boolean = false,
+    val isExceeded: Boolean = false,
+    val barFraction: Float = 0f,
+    val budgetMarkerFraction: Float? = null,
+    val subcategories: List<SubcategoryTotal> = emptyList()
+)
+
 data class TimelineBucket(
     val label: String,
     val fullLabel: String,
@@ -76,7 +96,9 @@ data class DashboardSummary(
     val weekPaise: Long,
     val monthPaise: Long,
     val categoryTotalsMonth: List<CategoryTotal>,
-    val overallBudgetStatus: BudgetStatus?
+    val overallBudgetStatus: BudgetStatus?,
+    val categoryBreakdownsMonth: List<CategoryBreakdownItem> = emptyList(),
+    val currentMonth: YearMonthKey = DateTimeUtils.yearMonthOf(System.currentTimeMillis())
 ) {
     val todayVsYesterdayDeltaPaise: Long
         get() = todayPaise - yesterdayPaise
@@ -95,7 +117,8 @@ data class ReportsSummary(
     val monthlyTimeline: List<TimelineBucket>,
     val budgetStatuses: List<BudgetStatus>,
     val busSummary: BusCommuteSummary,
-    val foodSummary: FoodSpendingSummary
+    val foodSummary: FoodSpendingSummary,
+    val categoryBreakdowns: List<CategoryBreakdownItem> = emptyList()
 )
 
 /**
@@ -157,6 +180,86 @@ object LedgerAnalyticsCalculator {
                 )
             }
             .sortedByDescending { it.totalPaise }
+    }
+
+    /**
+     * Builds enriched per-category breakdowns combining spending shares, inline subcategory
+     * rollups (with snapshot fallback for archived/deleted categories), and monthly budget markers.
+     */
+    fun buildCategoryBreakdowns(
+        monthExpenses: List<ExpenseEntity>,
+        categoriesById: Map<String, CategoryEntity>,
+        monthBudgets: List<BudgetEntity>
+    ): List<CategoryBreakdownItem> {
+        val totals = aggregateByMainCategory(monthExpenses, categoriesById)
+        if (totals.isEmpty()) return emptyList()
+
+        val maxSpent = totals.maxOfOrNull { it.totalPaise } ?: 0L
+        val expensesByCategory = monthExpenses.groupBy { it.categoryId }
+        val budgetByCategory = monthBudgets
+            .filter { it.categoryId != null && it.budgetAmountPaise > 0L }
+            .associateBy { it.categoryId!! }
+
+        return totals.map { catTotal ->
+            val catExpenses = expensesByCategory[catTotal.categoryId].orEmpty()
+            val catTotalPaise = catTotal.totalPaise
+            val subRollups = catExpenses
+                .groupBy { it.subcategoryId }
+                .map { (subId, list) ->
+                    val subCat = subId?.let { categoriesById[it] }
+                    val subSum = list.sumOf { it.amountPaise }
+                    val snapshotName = list.firstNotNullOfOrNull { it.subcategoryNameSnapshot?.takeIf { s -> s.isNotBlank() } }
+                    val label = when {
+                        subCat != null -> subCat.name
+                        snapshotName != null -> snapshotName
+                        subId != null -> "Other"
+                        else -> "General"
+                    }
+                    val icon = subCat?.icon ?: catTotal.icon
+                    val pctInCat = if (catTotalPaise > 0L) {
+                        (subSum.toDouble() / catTotalPaise.toDouble() * 100.0).toFloat()
+                    } else 0f
+                    SubcategoryTotal(
+                        subcategoryId = subId,
+                        label = label,
+                        icon = icon,
+                        totalPaise = subSum,
+                        percentageWithinCategory = pctInCat,
+                        transactionCount = list.size
+                    )
+                }
+                .sortedByDescending { it.totalPaise }
+
+            val budgetPaise = budgetByCategory[catTotal.categoryId]?.budgetAmountPaise
+            val utilization = budgetPaise?.takeIf { it > 0L }?.let { limit ->
+                (catTotalPaise.toDouble() / limit.toDouble() * 100.0).toFloat()
+            }
+            val exceeded = budgetPaise != null && catTotalPaise > budgetPaise
+            val nearLimit = utilization != null && utilization >= 80f && !exceeded
+
+            val (barFraction, markerFraction) = if (budgetPaise != null && budgetPaise > 0L) {
+                val scaleMax = maxOf(catTotalPaise, budgetPaise).coerceAtLeast(1L)
+                val bar = (catTotalPaise.toDouble() / scaleMax.toDouble()).toFloat().coerceIn(0f, 1f)
+                val marker = (budgetPaise.toDouble() / scaleMax.toDouble()).toFloat().coerceIn(0f, 1f)
+                bar to marker
+            } else {
+                val bar = if (maxSpent > 0L) {
+                    (catTotalPaise.toDouble() / maxSpent.toDouble()).toFloat().coerceIn(0f, 1f)
+                } else 0f
+                bar to null
+            }
+
+            CategoryBreakdownItem(
+                categoryTotal = catTotal,
+                budgetLimitPaise = budgetPaise,
+                utilizationPercent = utilization,
+                isNearLimit = nearLimit,
+                isExceeded = exceeded,
+                barFraction = barFraction,
+                budgetMarkerFraction = markerFraction,
+                subcategories = subRollups
+            )
+        }
     }
 
     fun buildBusSummary(monthExpenses: List<ExpenseEntity>): BusCommuteSummary {
@@ -247,9 +350,10 @@ object LedgerAnalyticsCalculator {
         val monthExpenses = expenses.filter { it.spentAtEpochMillis in monthStart until monthEnd }
         val monthTotal = monthExpenses.sumOf { it.amountPaise }
 
-        val overallBudget = budgets.firstOrNull {
-            it.year == currentMonth.year && it.month == currentMonth.month && it.categoryId == null
+        val currentMonthBudgets = budgets.filter {
+            it.year == currentMonth.year && it.month == currentMonth.month
         }
+        val overallBudget = currentMonthBudgets.firstOrNull { it.categoryId == null }
 
         return DashboardSummary(
             todayPaise = totalInRange(expenses, todayStart, todayEnd),
@@ -259,7 +363,9 @@ object LedgerAnalyticsCalculator {
             categoryTotalsMonth = aggregateByMainCategory(monthExpenses, categoriesById),
             overallBudgetStatus = overallBudget?.let {
                 calculateBudgetStatus(it, "Overall Monthly Budget", monthTotal)
-            }
+            },
+            categoryBreakdownsMonth = buildCategoryBreakdowns(monthExpenses, categoriesById, currentMonthBudgets),
+            currentMonth = currentMonth
         )
     }
 
@@ -379,6 +485,9 @@ object LedgerAnalyticsCalculator {
                 calculateBudgetStatus(budget, catName, spent)
             }
 
+        val selectedMonthBudgets = budgets.filter {
+            it.year == selectedMonth.year && it.month == selectedMonth.month
+        }
         return ReportsSummary(
             selectedMonth = selectedMonth,
             monthTotalPaise = monthTotal,
@@ -392,7 +501,8 @@ object LedgerAnalyticsCalculator {
             monthlyTimeline = monthlyTimeline,
             budgetStatuses = budgetStatuses,
             busSummary = buildBusSummary(monthExpenses),
-            foodSummary = buildFoodSummary(monthExpenses)
+            foodSummary = buildFoodSummary(monthExpenses),
+            categoryBreakdowns = buildCategoryBreakdowns(monthExpenses, categoriesById, selectedMonthBudgets)
         )
     }
 }

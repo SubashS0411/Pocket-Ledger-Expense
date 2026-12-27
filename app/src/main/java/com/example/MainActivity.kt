@@ -79,6 +79,7 @@ import com.example.data.preferences.ThemeMode
 import com.example.data.remote.FirestoreCloudRepository
 import com.example.data.repository.BackupRepository
 import com.example.data.repository.LedgerRepository
+import com.example.domain.YearMonthKey
 import com.example.notifications.BudgetAlertNotifier
 import com.example.ui.components.QuickTemplateOverrideSheet
 import com.example.ui.screens.AddEditExpenseScreen
@@ -87,6 +88,7 @@ import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BudgetScreen
 import com.example.ui.screens.BusTravelScreen
 import com.example.ui.screens.FoodEntryScreen
+import com.example.ui.screens.HistoryFilterRequest
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ManageBudgetsDialog
@@ -295,6 +297,15 @@ private fun PocketLedgerApp(
     var showCategoriesDialog by remember { mutableStateOf(false) }
     var showTemplatesDialog by remember { mutableStateOf(false) }
     var quickEditTemplate by remember { mutableStateOf<ExpenseTemplateEntity?>(null) }
+    var pendingHistoryFilter by remember { mutableStateOf<HistoryFilterRequest?>(null) }
+    val openFilteredHistory: (String, YearMonthKey) -> Unit = { categoryId, month ->
+        pendingHistoryFilter = HistoryFilterRequest(
+            categoryId = categoryId,
+            month = month,
+            token = System.nanoTime()
+        )
+        currentTab = MainTab.HISTORY
+    }
     var isSavingExpense by remember { mutableStateOf(false) }
     var saveFormError by remember { mutableStateOf<String?>(null) }
 
@@ -568,6 +579,8 @@ private fun PocketLedgerApp(
                                 formRequest = ExpenseFormRequest(existingExpense = exp)
                             },
                             onSeeAllHistory = { currentTab = MainTab.HISTORY },
+                            onOpenReports = { currentTab = MainTab.REPORTS },
+                            onViewCategoryInHistory = openFilteredHistory,
                             onOpenBudgetSettings = { currentTab = MainTab.BUDGET },
                             onOpenAssistant = { showAssistantScreen = true },
                             isDarkTheme = isDarkTheme,
@@ -583,6 +596,8 @@ private fun PocketLedgerApp(
                                 formRequest = ExpenseFormRequest(existingExpense = exp)
                             },
                             onDeleteExpense = { viewModel.deleteExpense(it) },
+                            pendingFilterRequest = pendingHistoryFilter,
+                            onFilterRequestConsumed = { pendingHistoryFilter = null },
                             isDarkTheme = isDarkTheme,
                             onToggleTheme = onToggleTheme
                         )
@@ -609,6 +624,7 @@ private fun PocketLedgerApp(
                             summary = reportsSummary,
                             onSelectMonth = { viewModel.selectReportMonth(it) },
                             onManageBudgets = { currentTab = MainTab.BUDGET },
+                            onViewCategoryInHistory = openFilteredHistory,
                             healthState = healthState,
                             onRunHealthCheck = { aiViewModel.evaluateSpendingHealth(reportsSummary) },
                             onOpenAssistant = { showAssistantScreen = true },

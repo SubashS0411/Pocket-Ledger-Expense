@@ -61,10 +61,10 @@ import com.example.domain.ReportsSummary
 import com.example.domain.YearMonthKey
 import com.example.ui.components.BudgetProgressCard
 import com.example.ui.components.BudgetRingGaugeCard
+import com.example.ui.components.CategoryBreakdownChartCard
 import com.example.ui.components.CategoryIconBadge
 import com.example.ui.components.EmptyLedgerState
 import com.example.ui.components.HeaderThemeToggleSwitch
-import com.example.ui.components.InteractiveDonutChart
 import com.example.ui.components.Isometric3DBarChart
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.SectionHeader
@@ -94,6 +94,7 @@ fun ReportsScreen(
     summary: ReportsSummary,
     onSelectMonth: (YearMonthKey) -> Unit,
     onManageBudgets: () -> Unit,
+    onViewCategoryInHistory: (categoryId: String, month: YearMonthKey) -> Unit = { _, _ -> },
     healthState: HealthScoreUiState = HealthScoreUiState.Idle,
     onRunHealthCheck: () -> Unit = {},
     onOpenAssistant: () -> Unit = {},
@@ -283,9 +284,13 @@ fun ReportsScreen(
 
                         when (chartMode) {
                             ChartViewMode.DONUT -> {
-                                InteractiveDonutChart(
-                                    categoryTotals = summary.categoryTotals,
-                                    totalPaise = summary.monthTotalPaise
+                                CategoryBreakdownChartCard(
+                                    breakdowns = summary.categoryBreakdowns,
+                                    totalPaise = summary.monthTotalPaise,
+                                    monthLabel = summary.selectedMonth.shortLabel(),
+                                    onViewCategoryInHistory = { catId ->
+                                        onViewCategoryInHistory(catId, summary.selectedMonth)
+                                    }
                                 )
                             }
                             ChartViewMode.TIMELINE -> {
@@ -435,89 +440,6 @@ fun ReportsScreen(
                         }
                         categoryBudgets.forEach { status ->
                             BudgetProgressCard(status = status, onClick = onManageBudgets)
-                        }
-                    }
-                }
-            }
-
-            // Category Breakdown
-            item {
-                SectionHeader(title = "Category Breakdown")
-            }
-
-            item {
-                if (summary.categoryTotals.isEmpty()) {
-                    LedgerCard(modifier = Modifier.fillMaxWidth()) {
-                        EmptyLedgerState(
-                            icon = Icons.Outlined.PieChart,
-                            title = "No spending in ${summary.selectedMonth.shortLabel()}",
-                            description = "Add expenses to see your donut chart and proportional category breakdown."
-                        )
-                    }
-                } else {
-                    LedgerCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            summary.categoryTotals.forEach { catTotal ->
-                                val (fg, _) = semantic.categoryTint(catTotal.categoryId)
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        CategoryIconBadge(
-                                            mainCategoryId = catTotal.categoryId,
-                                            iconKey = catTotal.icon,
-                                            sizeDp = 36
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = catTotal.categoryName,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "${catTotal.transactionCount} transaction${if (catTotal.transactionCount == 1) "" else "s"}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text(
-                                                text = MoneyUtils.formatInr(catTotal.totalPaise),
-                                                style = MaterialTheme.typography.labelLarge.copy(
-                                                    fontFamily = JetBrainsMonoFontFamily,
-                                                    fontWeight = FontWeight.SemiBold
-                                                ),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = "${catTotal.percentage.roundToInt()}%",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(7.dp)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth((catTotal.percentage / 100f).coerceIn(0f, 1f))
-                                                .height(7.dp)
-                                                .clip(CircleShape)
-                                                .background(fg)
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
                 }
