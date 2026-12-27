@@ -68,6 +68,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import com.example.ai.configureAppCheck
 import com.example.auth.signOut
 import com.example.data.local.PocketLedgerDatabase
@@ -164,22 +165,6 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.DARK -> true
             }
 
-            // Keep status bar and navigation bar icons crisp in both Light and Dark mode
-            SideEffect {
-                enableEdgeToEdge(
-                    statusBarStyle = if (effectiveDark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    },
-                    navigationBarStyle = if (effectiveDark) {
-                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                    }
-                )
-            }
-
             PocketLedgerTheme(themeMode = themeMode) {
                 var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
                 DisposableEffect(Unit) {
@@ -190,12 +175,36 @@ class MainActivity : ComponentActivity() {
                     onDispose { Firebase.auth.removeAuthStateListener(listener) }
                 }
 
-                val user = currentUser
-                if (user == null) {
-                    AuthScreen(
-                        onAuthSuccess = { currentUser = Firebase.auth.currentUser }
-                    )
-                } else {
+            val user = currentUser
+            val authScope = rememberCoroutineScope()
+            // Keep status bar icons crisp against the deep forest teal login backdrop
+            SideEffect {
+                val useDarkSystemBar = if (user == null) true else effectiveDark
+                enableEdgeToEdge(
+                    statusBarStyle = if (useDarkSystemBar) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (useDarkSystemBar) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                )
+            }
+
+            if (user == null) {
+                AuthScreen(
+                    onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                    isDarkTheme = effectiveDark,
+                    onToggleTheme = { dark ->
+                        authScope.launch {
+                            prefsManager.setThemeMode(if (dark) ThemeMode.DARK else ThemeMode.LIGHT)
+                        }
+                    }
+                )
+            } else {
                     val uid = user.uid
                     key(uid) {
                         val viewModel: LedgerViewModel = viewModel(key = uid, factory = factory)

@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -50,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -75,6 +77,7 @@ import com.example.ui.components.CategoryIcons
 import com.example.ui.components.CompactMonthlyBreakdownCard
 import com.example.ui.components.EmptyLedgerState
 import com.example.ui.components.ExpenseListItem
+import com.example.ui.components.GlassSurfaceCard
 import com.example.ui.components.HeaderThemeToggleSwitch
 import com.example.ui.components.LedgerCard
 import com.example.ui.components.SectionHeader
@@ -137,12 +140,37 @@ fun HomeScreen(
         else -> Icons.Outlined.TrendingFlat
     }
 
+    val canopyBrush = if (isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF0A332C).copy(alpha = 0.85f),
+                Color(0xFF0A2420).copy(alpha = 0.35f),
+                Color.Transparent
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF0F5447).copy(alpha = 0.16f),
+                Color(0xFF16A085).copy(alpha = 0.06f),
+                Color.Transparent
+            )
+        )
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
         contentAlignment = Alignment.TopCenter
     ) {
+        // Atmospheric forest teal canopy glow behind header & hero card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
+                .background(canopyBrush)
+        )
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 720.dp)
@@ -150,28 +178,54 @@ fun HomeScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header
+            // Header with brand badge, theme toggle, and glassy Assistant button
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pocket Ledger",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "$todayLabel · ₹ INR · Cloud Sync",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .shadow(
+                                    elevation = if (isDark) 0.dp else 6.dp,
+                                    shape = RoundedCornerShape(13.dp),
+                                    ambientColor = Color(0x33146B5B),
+                                    spotColor = Color(0x40146B5B)
+                                )
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(heroBrush),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AccountBalanceWallet,
+                                contentDescription = null,
+                                tint = Color(0xFFA7F3D0),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pocket Ledger",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$todayLabel · ₹ INR · Cloud Sync",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -182,9 +236,10 @@ fun HomeScreen(
                             onToggle = onToggleTheme
                         )
                         Surface(
-                            color = MaterialTheme.colorScheme.surface,
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.72f else 0.92f),
                             shape = CircleShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            shadowElevation = if (isDark) 0.dp else 3.dp,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f))
                         ) {
                             IconButton(
                                 onClick = onOpenAssistant,
@@ -202,112 +257,146 @@ fun HomeScreen(
                 }
             }
 
-            // Hero Forest Teal Summary Card + Today vs Yesterday Delta
+            // Glassmorphic Deep Forest Teal Hero Card + Canvas Glow Accents
             item {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .shadow(
-                            elevation = if (isDark) 0.dp else 12.dp,
-                            shape = RoundedCornerShape(24.dp),
-                            ambientColor = Color(0x2E146B5B),
-                            spotColor = Color(0x36146B5B)
+                            elevation = if (isDark) 8.dp else 16.dp,
+                            shape = RoundedCornerShape(26.dp),
+                            ambientColor = Color(0x360B3B32),
+                            spotColor = Color(0x440B3B32)
                         )
-                        .clip(RoundedCornerShape(24.dp))
+                        .clip(RoundedCornerShape(26.dp))
                         .background(heroBrush)
-                        .padding(22.dp)
                 ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "TODAY'S SPENDING",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.8f)
-                            )
-                            Surface(
-                                color = Color.White.copy(alpha = 0.16f),
-                                shape = RoundedCornerShape(20.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = deltaIcon,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = deltaLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.testTag("home_yesterday_delta")
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = MoneyUtils.formatInr(summary.todayPaise),
-                            style = MoneyDisplayStyle,
-                            color = Color.White,
-                            modifier = Modifier.testTag("home_today_total")
+                    // Ambient radial highlight orbs inside hero card
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFF4FD1B8).copy(alpha = 0.30f), Color.Transparent),
+                                center = Offset(size.width * 0.88f, size.height * 0.14f),
+                                radius = size.width * 0.56f
+                            ),
+                            radius = size.width * 0.56f,
+                            center = Offset(size.width * 0.88f, size.height * 0.14f)
                         )
-                        Spacer(Modifier.height(18.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                modifier = Modifier.weight(1f),
-                                color = Color.White.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(14.dp)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0xFFE5B869).copy(alpha = 0.16f), Color.Transparent),
+                                center = Offset(size.width * 0.10f, size.height * 0.90f),
+                                radius = size.width * 0.44f
+                            ),
+                            radius = size.width * 0.44f,
+                            center = Offset(size.width * 0.10f, size.height * 0.90f)
+                        )
+                    }
+
+                    GlassSurfaceCard(
+                        shape = RoundedCornerShape(26.dp),
+                        topAlpha = 0.12f,
+                        bottomAlpha = 0.03f,
+                        borderAlpha = 0.28f,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(22.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = "This Week",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.8f)
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        text = MoneyUtils.formatInr(summary.weekPaise),
-                                        style = MoneyMediumStyle,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.testTag("home_week_total")
-                                    )
+                                Text(
+                                    text = "TODAY'S SPENDING",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFFD5F5EC)
+                                )
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                                    shape = RoundedCornerShape(20.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = deltaIcon,
+                                            contentDescription = null,
+                                            tint = Color(0xFFA7F3D0),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = deltaLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("home_yesterday_delta")
+                                        )
+                                    }
                                 }
                             }
-                            Surface(
-                                modifier = Modifier.weight(1f),
-                                color = Color.White.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(14.dp)
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                text = MoneyUtils.formatInr(summary.todayPaise),
+                                style = MoneyDisplayStyle,
+                                color = Color.White,
+                                modifier = Modifier.testTag("home_today_total")
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = "This Month",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.8f)
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        text = MoneyUtils.formatInr(summary.monthPaise),
-                                        style = MoneyMediumStyle,
-                                        color = Color.White,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.testTag("home_month_total")
-                                    )
+                                GlassSurfaceCard(
+                                    shape = RoundedCornerShape(16.dp),
+                                    topAlpha = 0.18f,
+                                    bottomAlpha = 0.09f,
+                                    borderAlpha = 0.26f,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)) {
+                                        Text(
+                                            text = "This Week",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFCDEEE5)
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = MoneyUtils.formatInr(summary.weekPaise),
+                                            style = MoneyMediumStyle,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("home_week_total")
+                                        )
+                                    }
+                                }
+                                GlassSurfaceCard(
+                                    shape = RoundedCornerShape(16.dp),
+                                    topAlpha = 0.18f,
+                                    bottomAlpha = 0.09f,
+                                    borderAlpha = 0.26f,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp)) {
+                                        Text(
+                                            text = "This Month",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color(0xFFCDEEE5)
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = MoneyUtils.formatInr(summary.monthPaise),
+                                            style = MoneyMediumStyle,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.testTag("home_month_total")
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -747,11 +836,21 @@ private fun QuickActionTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = LocalLedgerColors.current.isDark
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = if (isDark) 0.78f else 0.96f),
+        shadowElevation = if (isDark) 0.dp else 4.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.95f else 0.85f),
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                )
+            )
+        ),
         modifier = modifier
     ) {
         Column(
@@ -761,9 +860,13 @@ private fun QuickActionTile(
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(42.dp)
                     .clip(CircleShape)
-                    .background(bg),
+                    .background(
+                        Brush.linearGradient(
+                            listOf(bg, fg.copy(alpha = if (isDark) 0.24f else 0.16f))
+                        )
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -775,7 +878,7 @@ private fun QuickActionTile(
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
