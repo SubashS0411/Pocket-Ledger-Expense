@@ -496,7 +496,7 @@ fun HomeScreen(
                         }
                         BudgetRingGaugeCard(
                             status = overallStatus,
-                            subtitleLabel = "${DateTimeUtils.yearMonthOf(System.currentTimeMillis()).shortLabel().uppercase()} BUDGET",
+                            subtitleLabel = "${summary.currentMonth.shortLabel().uppercase()} BUDGET",
                             onClick = onOpenBudgetSettings,
                             modifier = Modifier.testTag("home_budget_card")
                         )

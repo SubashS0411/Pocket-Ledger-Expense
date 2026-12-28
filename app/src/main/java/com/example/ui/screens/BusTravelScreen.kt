@@ -82,7 +82,9 @@ private data class RoutePreset(
     val from: String,
     val to: String,
     val suggestedSubcategoryId: String,
-    val suggestedAmount: String? = null
+    val suggestedAmount: String? = null,
+    val suggestedPaymentMethod: String? = null,
+    val isTemplate: Boolean = false
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -131,7 +133,9 @@ fun BusTravelScreen(
                 from = tpl.startingLocation.orEmpty(),
                 to = tpl.destination.orEmpty(),
                 suggestedSubcategoryId = tpl.subcategoryId ?: defaultSub,
-                suggestedAmount = MoneyUtils.paiseToPlainInput(tpl.defaultAmountPaise)
+                suggestedAmount = MoneyUtils.paiseToPlainInput(tpl.defaultAmountPaise),
+                suggestedPaymentMethod = tpl.paymentMethod,
+                isTemplate = true
             )
         }
     }
@@ -164,8 +168,17 @@ fun BusTravelScreen(
                     set(Calendar.DAY_OF_MONTH, d)
                 }
                 departureMillis = updated.timeInMillis
-                if (includeArrival && arrivalMillis < departureMillis) {
-                    arrivalMillis = departureMillis + 30L * 60L * 1000L
+                if (includeArrival) {
+                    val arrCal = Calendar.getInstance().apply { timeInMillis = arrivalMillis }
+                    arrivalMillis = DateTimeUtils.combineDateAndTime(
+                        departureMillis,
+                        arrCal.get(Calendar.HOUR_OF_DAY),
+                        arrCal.get(Calendar.MINUTE),
+                        tz
+                    )
+                    if (arrivalMillis < departureMillis) {
+                        arrivalMillis = departureMillis + 30L * 60L * 1000L
+                    }
                 }
             },
             cal.get(Calendar.YEAR),
@@ -303,8 +316,11 @@ fun BusTravelScreen(
                                             selectedSubcategoryId = preset.suggestedSubcategoryId
                                             if (preset.suggestedAmount != null) {
                                                 amountInput = preset.suggestedAmount
-                                                createdFromTemplate = true
                                             }
+                                            if (!preset.suggestedPaymentMethod.isNullOrBlank()) {
+                                                paymentMethod = preset.suggestedPaymentMethod
+                                            }
+                                            createdFromTemplate = preset.isTemplate
                                             errorMessage = null
                                             onClearError()
                                         },
@@ -353,7 +369,7 @@ fun BusTravelScreen(
                             OutlinedTextField(
                                 value = amountInput,
                                 onValueChange = { next ->
-                                    if (next.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                    if (next.length <= 12 && next.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
                                         amountInput = next
                                         errorMessage = null
                                         onClearError()
@@ -614,9 +630,13 @@ fun BusTravelScreen(
                     Button(
                         enabled = !isSaving,
                         onClick = {
-                            val paise = MoneyUtils.parseInrToPaise(amountInput)
-                            if (paise == null || paise <= 0L) {
-                                errorMessage = "Enter a valid bus fare greater than ₹0."
+                            val paise = MoneyUtils.parseValidAmountInrToPaise(amountInput)
+                            if (paise == null) {
+                                errorMessage = "Enter a valid bus fare between ₹0.01 and ₹100,00,00,000."
+                                return@Button
+                            }
+                            if (!DateTimeUtils.isValidTimestamp(departureMillis)) {
+                                errorMessage = "Please select a valid journey date."
                                 return@Button
                             }
                             if (includeArrival && arrivalMillis < departureMillis) {

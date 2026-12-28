@@ -79,7 +79,8 @@ data class CategoryCloudDoc(
         categoryType = if (categoryType == CategoryType.MAIN) CategoryType.MAIN else CategoryType.SUBCATEGORY,
         parentCategoryId = parentCategoryId,
         isDefault = defaultCategory,
-        isArchived = archived
+        isArchived = archived,
+        updatedAt = updatedAt?.toDate()?.time ?: 0L
     )
 }
 

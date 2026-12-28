@@ -47,9 +47,9 @@ import org.robolectric.annotation.Config
 class PersistenceRegressionTest {
 
     @Test
-    fun `real SQLite v1 to v2 migration passes Room schema validation and preserves all rows`() = runTest {
+    fun `v1 to v2 migration validates schema and preserves rows`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "migration_test_${System.nanoTime()}.db"
+        val dbName = "m12_${System.nanoTime()}.db"
         val dbFile = context.getDatabasePath(dbName)
         dbFile.parentFile?.mkdirs()
 
@@ -126,9 +126,9 @@ class PersistenceRegressionTest {
     }
 
     @Test
-    fun `broken v2 SQLite schema with non-null DEFAULTs self-heals on MIGRATION_2_3 and preserves rows`() = runTest {
+    fun `v2 to v3 migration self-heals defaults and preserves rows`() = runTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "broken_v2_test_${System.nanoTime()}.db"
+        val dbName = "m23_${System.nanoTime()}.db"
         val dbFile = context.getDatabasePath(dbName)
         dbFile.parentFile?.mkdirs()
 
@@ -457,5 +457,226 @@ class PersistenceRegressionTest {
             Dispatchers.resetMain()
             mainExecutor.shutdown()
         }
+    }
+
+    @Test
+    fun `real SQLite v3 to v4 migration adds category updatedAt and preserves rows`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "v3_migration_test_${System.nanoTime()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        val raw = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        raw.execSQL("CREATE TABLE IF NOT EXISTS `categories` (`id` TEXT NOT NULL, `name` TEXT NOT NULL, `icon` TEXT NOT NULL, `categoryType` TEXT NOT NULL, `parentCategoryId` TEXT, `isDefault` INTEGER NOT NULL, `isArchived` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_parentCategoryId` ON `categories` (`parentCategoryId`)")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_categoryType` ON `categories` (`categoryType`)")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_categories_isArchived` ON `categories` (`isArchived`)")
+
+        raw.execSQL("CREATE TABLE IF NOT EXISTS `expenses` (`id` TEXT NOT NULL, `amountPaise` INTEGER NOT NULL, `categoryId` TEXT NOT NULL, `subcategoryId` TEXT, `spentAtEpochMillis` INTEGER NOT NULL, `timeZoneId` TEXT NOT NULL, `createdAtEpochMillis` INTEGER NOT NULL, `updatedAtEpochMillis` INTEGER NOT NULL, `paymentMethod` TEXT, `description` TEXT, `journeyType` TEXT, `arrivalAtEpochMillis` INTEGER, `startingLocation` TEXT, `destination` TEXT, `currencyCode` TEXT NOT NULL, `categoryNameSnapshot` TEXT, `subcategoryNameSnapshot` TEXT, `createdFromTemplate` INTEGER NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT , FOREIGN KEY(`subcategoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE RESTRICT )")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_categoryId` ON `expenses` (`categoryId`)")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_subcategoryId` ON `expenses` (`subcategoryId`)")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_expenses_spentAtEpochMillis` ON `expenses` (`spentAtEpochMillis`)")
+
+        raw.execSQL("CREATE TABLE IF NOT EXISTS `budgets` (`id` TEXT NOT NULL, `categoryId` TEXT, `year` INTEGER NOT NULL, `month` INTEGER NOT NULL, `budgetAmountPaise` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `periodId` TEXT NOT NULL, PRIMARY KEY(`id`))")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_budgets_year_month_categoryId` ON `budgets` (`year`, `month`, `categoryId`)")
+
+        raw.execSQL("CREATE TABLE IF NOT EXISTS `expense_templates` (`id` TEXT NOT NULL, `templateName` TEXT NOT NULL, `categoryId` TEXT NOT NULL, `subcategoryId` TEXT, `defaultAmountPaise` INTEGER NOT NULL, `paymentMethod` TEXT, `startingLocation` TEXT, `destination` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_templates_categoryId` ON `expense_templates` (`categoryId`)")
+        raw.execSQL("CREATE INDEX IF NOT EXISTS `index_expense_templates_subcategoryId` ON `expense_templates` (`subcategoryId`)")
+
+        raw.execSQL("INSERT INTO categories VALUES ('custom_gym', 'Gym', 'category', 'SUBCATEGORY', '${DefaultCategories.OTHER}', 0, 0)")
+        raw.version = 3
+        raw.close()
+
+        val upgraded = Room.databaseBuilder(context, PocketLedgerDatabase::class.java, dbName)
+            .addMigrations(*PocketLedgerDatabase.ALL_MIGRATIONS)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val gym = upgraded.categoryDao().getById("custom_gym")
+            assertNotNull(gym)
+            assertEquals(0L, gym!!.updatedAt)
+            val repo = LedgerRepository(upgraded)
+            val renamed = repo.updateCategoryName("custom_gym", "Fitness Gym").getOrThrow()
+            assertTrue(renamed.updatedAt > 0L)
+        } finally {
+            upgraded.close()
+            dbFile.delete()
+        }
+    }
+
+    @Test
+    fun `atomic saveExpenseWithTemplate rolls back expense when template validation fails`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PocketLedgerDatabase.buildInMemory(context)
+        try {
+            val repo = LedgerRepository(db)
+            repo.ensureDefaultCategoriesSeeded()
+            val t = 1797729000000L
+            val expense = ExpenseEntity(
+                id = "orphan-check-1",
+                amountPaise = 2000L,
+                categoryId = DefaultCategories.FOOD,
+                subcategoryId = DefaultCategories.LUNCH,
+                spentAtEpochMillis = t,
+                timeZoneId = "Asia/Kolkata",
+                createdAtEpochMillis = t,
+                updatedAtEpochMillis = t
+            )
+            val invalidTemplate = ExpenseTemplateEntity(
+                id = "bad-tpl-1",
+                templateName = "   ",
+                categoryId = DefaultCategories.FOOD,
+                defaultAmountPaise = 2000L,
+                createdAt = t,
+                updatedAt = t
+            )
+            val failed = runCatching { repo.saveExpenseWithTemplate(expense, invalidTemplate) }.isFailure
+            assertTrue("Expected template validation failure", failed)
+            assertTrue("Expense must be rolled back on template failure", db.expenseDao().getAll().isEmpty())
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `payload builders normalize invalid periodId and categoryType, and repository enforces Firestore bounds`() = runTest {
+        val now = 1797729000000L
+        val badBudget = BudgetEntity("b1", null, 2026, 1, 5000L, now, now, periodId = "2026-1")
+        assertEquals("2026-01", buildBudgetCreateMap("u1", badBudget)["periodId"])
+        assertEquals("2026-01", buildBudgetUpdateMap(badBudget)["periodId"])
+
+        val badCat = CategoryEntity("c1", "Test", "category", "UNKNOWN_TYPE", DefaultCategories.OTHER)
+        assertEquals(CategoryType.SUBCATEGORY, buildCategoryCreateMap("u1", badCat)["categoryType"])
+        assertEquals(CategoryType.SUBCATEGORY, buildCategoryUpdateMap(badCat)["categoryType"])
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PocketLedgerDatabase.buildInMemory(context)
+        try {
+            val repo = LedgerRepository(db)
+            assertTrue(repo.saveBudget(1999, 12, null, 5000L).isFailure)
+            assertTrue(repo.saveBudget(2101, 1, null, 5000L).isFailure)
+            assertTrue(repo.saveBudget(2026, 12, null, 100_000_000_001L).isFailure)
+            assertTrue(repo.createCustomCategory("a".repeat(81)).isFailure)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `backup validation rejects malformed rules violations and CSV export sanitizes formula prefixes`() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PocketLedgerDatabase.buildInMemory(context)
+        try {
+            val repo = LedgerRepository(db)
+            val backupRepo = BackupRepository(db)
+            repo.ensureDefaultCategoriesSeeded()
+            val t = 1797729000000L
+
+            repo.saveExpense(
+                ExpenseEntity(
+                    id = "csv-1",
+                    amountPaise = 2500L,
+                    categoryId = DefaultCategories.FOOD,
+                    subcategoryId = DefaultCategories.SNACKS,
+                    spentAtEpochMillis = t,
+                    timeZoneId = "Asia/Kolkata",
+                    createdAtEpochMillis = t,
+                    updatedAtEpochMillis = t,
+                    description = "=HYPERLINK(\"http://evil.example\")"
+                )
+            )
+            val csv = backupRepo.exportCsv()
+            assertTrue("CSV must neutralize formula prefix", csv.contains("'=HYPERLINK"))
+
+            // Reject arrival before departure
+            val badArrivalJson = """
+                {
+                  "schemaVersion": 2,
+                  "categories": [],
+                  "expenses": [
+                    {
+                      "id": "e1",
+                      "amountPaise": 1000,
+                      "categoryId": "${DefaultCategories.TRANSPORT}",
+                      "spentAtEpochMillis": $t,
+                      "arrivalAtEpochMillis": ${t - 1000},
+                      "timeZoneId": "Asia/Kolkata"
+                    }
+                  ],
+                  "budgets": [],
+                  "templates": []
+                }
+            """.trimIndent()
+            assertTrue(backupRepo.parseAndValidateBackupJson(badArrivalJson).isFailure)
+
+            // Reject unknown budget categoryId
+            val badBudgetCatJson = """
+                {
+                  "schemaVersion": 2,
+                  "categories": [],
+                  "expenses": [],
+                  "budgets": [
+                    {
+                      "id": "b1",
+                      "categoryId": "does_not_exist",
+                      "year": 2026,
+                      "month": 12,
+                      "budgetAmountPaise": 5000
+                    }
+                  ],
+                  "templates": []
+                }
+            """.trimIndent()
+            assertTrue(backupRepo.parseAndValidateBackupJson(badBudgetCatJson).isFailure)
+
+            // Repair malformed periodId and zero createdAt on import
+            val repairJson = """
+                {
+                  "schemaVersion": 2,
+                  "categories": [],
+                  "expenses": [],
+                  "budgets": [
+                    {
+                      "id": "b2",
+                      "year": 2026,
+                      "month": 3,
+                      "periodId": "bad",
+                      "budgetAmountPaise": 5000,
+                      "createdAt": 0,
+                      "updatedAt": 0
+                    }
+                  ],
+                  "templates": []
+                }
+            """.trimIndent()
+            val repaired = backupRepo.parseAndValidateBackupJson(repairJson).getOrThrow().budgets.single()
+            assertEquals("2026-03", repaired.periodId)
+            assertTrue(repaired.createdAt > 0L)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun `multi-account database naming and preferences stay isolated per user`() = runTest {
+        assertEquals(PocketLedgerDatabase.DATABASE_NAME, PocketLedgerDatabase.databaseNameForUser("uid_a", isPrimaryOwner = true))
+        val secondaryName = PocketLedgerDatabase.databaseNameForUser("uid_b", isPrimaryOwner = false)
+        assertTrue(secondaryName != PocketLedgerDatabase.DATABASE_NAME)
+        assertTrue(secondaryName.contains("uid_b"))
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = PreferencesManager(context)
+        assertTrue(prefs.resolveIsPrimaryLocalOwner("owner_1"))
+        assertTrue(prefs.resolveIsPrimaryLocalOwner("owner_1"))
+        assertFalse(prefs.resolveIsPrimaryLocalOwner("owner_2"))
+
+        prefs.setStarterTemplatesSeeded(true, userId = "owner_1", isPrimaryOwner = true)
+        assertTrue(prefs.getStarterTemplatesSeeded(userId = "owner_1", isPrimaryOwner = true))
+        assertFalse(prefs.getStarterTemplatesSeeded(userId = "owner_2", isPrimaryOwner = false))
+
+        prefs.updateFiredBudgetAlertKeys(setOf("2026-12|overall|80"), emptySet(), userId = "owner_1", isPrimaryOwner = true)
+        assertTrue(prefs.getFiredBudgetAlertKeys(userId = "owner_1", isPrimaryOwner = true).contains("2026-12|overall|80"))
+        assertTrue(prefs.getFiredBudgetAlertKeys(userId = "owner_2", isPrimaryOwner = false).isEmpty())
     }
 }

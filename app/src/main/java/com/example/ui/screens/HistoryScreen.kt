@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.entity.CategoryEntity
@@ -120,7 +121,10 @@ fun HistoryScreen(
     }
     val availableMonths = remember(expenses) {
         expenses
-            .map { DateTimeUtils.yearMonthOf(it.spentAtEpochMillis) }
+            .map { exp ->
+                val tz = TimeZone.getTimeZone(exp.timeZoneId.ifBlank { DateTimeUtils.currentTimeZoneId() })
+                DateTimeUtils.yearMonthOf(exp.spentAtEpochMillis, tz)
+            }
             .distinct()
             .sortedWith(compareByDescending<YearMonthKey> { it.year }.thenByDescending { it.month })
     }
@@ -199,6 +203,15 @@ fun HistoryScreen(
 
     val filteredCategoryTotals = remember(filteredExpenses, categoriesById) {
         LedgerAnalyticsCalculator.aggregateByMainCategory(filteredExpenses, categoriesById)
+    }
+
+    val dayTotalsByKey = remember(filteredExpenses) {
+        filteredExpenses
+            .groupBy { exp ->
+                val tz = TimeZone.getTimeZone(exp.timeZoneId.ifBlank { DateTimeUtils.currentTimeZoneId() })
+                DateTimeUtils.dayKeyOf(exp.spentAtEpochMillis, tz)
+            }
+            .mapValues { (_, items) -> items.sumOf { it.amountPaise } }
     }
 
     val groupedByDay = remember(displayedExpenses, sortMode) {
@@ -435,7 +448,7 @@ fun HistoryScreen(
                 }
             } else {
                 items(groupedByDay, key = { "${it.key.year}-${it.key.month}-${it.key.day}" }) { (dayKey, dayExpenses) ->
-                    val dayTotal = dayExpenses.sumOf { it.amountPaise }
+                    val dayTotal = dayTotalsByKey[dayKey] ?: dayExpenses.sumOf { it.amountPaise }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier
@@ -634,8 +647,12 @@ fun HistoryScreen(
                 DetailRow("Time", DateTimeUtils.formatTime(exp.spentAtEpochMillis, tz))
                 exp.paymentMethod?.let { DetailRow("Payment Method", it) }
                 exp.journeyType?.let { DetailRow("Travel Type", it) }
-                if (!exp.startingLocation.isNullOrBlank() || !exp.destination.isNullOrBlank()) {
-                    DetailRow("Route", "${exp.startingLocation.orEmpty()} → ${exp.destination.orEmpty()}")
+                val fromLoc = exp.startingLocation?.trim().orEmpty()
+                val toLoc = exp.destination?.trim().orEmpty()
+                when {
+                    fromLoc.isNotEmpty() && toLoc.isNotEmpty() -> DetailRow("Route", "$fromLoc → $toLoc")
+                    fromLoc.isNotEmpty() -> DetailRow("Route", "From $fromLoc")
+                    toLoc.isNotEmpty() -> DetailRow("Route", "To $toLoc")
                 }
                 exp.arrivalAtEpochMillis?.let {
                     DetailRow("Arrival Time", DateTimeUtils.formatTime(it, tz))
@@ -724,17 +741,21 @@ fun HistoryScreen(
 private fun DetailRow(label: String, value: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 16.dp)
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }

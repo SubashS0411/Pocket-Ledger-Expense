@@ -76,16 +76,22 @@ fun ManageBudgetsDialog(
     val mainCategories = remember(categories) {
         categories.filter { it.categoryType == CategoryType.MAIN && !it.isArchived }
     }
-    var selectedCategoryId by remember { mutableStateOf<String?>(null) } // null = overall monthly budget
-    var amountInput by remember { mutableStateOf("") }
-    var errorText by remember { mutableStateOf<String?>(null) }
-    var statusText by remember { mutableStateOf<String?>(null) }
-    var statusIsError by remember { mutableStateOf(false) }
-
     val monthBudgets = remember(budgets, initialMonth) {
         budgets.filter { it.year == initialMonth.year && it.month == initialMonth.month }
             .sortedBy { if (it.categoryId == null) 0 else 1 }
     }
+    var selectedCategoryId by remember { mutableStateOf<String?>(null) } // null = overall monthly budget
+    var amountInput by remember(initialMonth) {
+        mutableStateOf(
+            monthBudgets.firstOrNull { it.categoryId == null }
+                ?.let { MoneyUtils.paiseToPlainInput(it.budgetAmountPaise) }
+                .orEmpty()
+        )
+    }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
+
     val categoriesById = remember(categories) { categories.associateBy { it.id } }
 
     AlertDialog(
@@ -151,9 +157,9 @@ fun ManageBudgetsDialog(
 
                 Button(
                     onClick = {
-                        val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
+                        val paise = MoneyUtils.parseValidAmountInrToPaise(amountInput)
                         if (paise == null) {
-                            errorText = "Enter a valid budget greater than ₹0"
+                            errorText = "Enter a valid budget between ₹0.01 and ₹100,00,00,000"
                             return@Button
                         }
                         statusText = null
@@ -269,7 +275,7 @@ fun ManageCategoriesDialog(
                 )
                 OutlinedTextField(
                     value = newName,
-                    onValueChange = { newName = it; errorText = null },
+                    onValueChange = { if (it.length <= 80) { newName = it; errorText = null } },
                     label = { Text("New category name") },
                     placeholder = { Text("e.g., Hostel, Gym, Laundry") },
                     singleLine = true,
@@ -410,7 +416,7 @@ fun ManageCategoriesDialog(
             text = {
                 OutlinedTextField(
                     value = editNameInput,
-                    onValueChange = { editNameInput = it },
+                    onValueChange = { if (it.length <= 80) editNameInput = it },
                     label = { Text("Category name") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -497,7 +503,7 @@ fun ManageTemplatesDialog(
                 )
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it; errorText = null },
+                    onValueChange = { if (it.length <= 80) { name = it; errorText = null } },
                     label = { Text(if (editingTemplate != null) "Edit preset name" else "Preset name") },
                     placeholder = { Text("e.g., Mess Meal") },
                     singleLine = true,
@@ -507,7 +513,7 @@ fun ManageTemplatesDialog(
                 )
                 OutlinedTextField(
                     value = amountInput,
-                    onValueChange = { amountInput = it; errorText = null },
+                    onValueChange = { if (it.length <= 12) { amountInput = it; errorText = null } },
                     label = { Text("Default amount (₹)") },
                     prefix = { Text("₹ ") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -561,14 +567,14 @@ fun ManageTemplatesDialog(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = fromLoc,
-                            onValueChange = { fromLoc = it },
+                            onValueChange = { if (it.length <= 120) fromLoc = it },
                             label = { Text("From") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = toLoc,
-                            onValueChange = { toLoc = it },
+                            onValueChange = { if (it.length <= 120) toLoc = it },
                             label = { Text("To") },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -593,13 +599,13 @@ fun ManageTemplatesDialog(
                     Button(
                         onClick = {
                             val trimmed = name.trim()
-                            val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
+                            val paise = MoneyUtils.parseValidAmountInrToPaise(amountInput)
                             if (trimmed.isEmpty()) {
                                 errorText = "Enter a preset name"
                                 return@Button
                             }
                             if (paise == null) {
-                                errorText = "Enter a valid default amount > ₹0"
+                                errorText = "Enter a valid default amount between ₹0.01 and ₹100,00,00,000"
                                 return@Button
                             }
                             val now = System.currentTimeMillis()

@@ -9,6 +9,7 @@ import com.example.data.local.entity.ExpenseEntity
 import com.example.data.local.entity.ExpenseTemplateEntity
 import com.example.data.local.seed.DefaultCategories
 import com.example.data.local.seed.StarterCollegeTemplates
+import com.example.domain.MoneyUtils
 import kotlinx.coroutines.flow.Flow
 import java.util.UUID
 
@@ -53,6 +54,9 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
     suspend fun getExpenseById(id: String): ExpenseEntity? = expenseDao.getById(id)
 
     suspend fun saveExpense(expense: ExpenseEntity): ExpenseEntity {
+        require(expense.amountPaise in 1L..MoneyUtils.MAX_AMOUNT_PAISE) {
+            "Expense amount must be between ₹0.01 and ₹100,00,00,000."
+        }
         ensureDefaultCategoriesSeeded()
         val enriched = if (expense.categoryNameSnapshot.isNullOrBlank() || (expense.subcategoryId != null && expense.subcategoryNameSnapshot.isNullOrBlank())) {
             val cats = categoryDao.getAll().associateBy { it.id }
@@ -69,6 +73,23 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
             ?: throw IllegalStateException("Local Room read-back failed for expense ${enriched.id}.")
     }
 
+    /**
+     * Atomically saves an expense and optional preset template in a single Room transaction
+     * so a template write failure never leaves an orphan expense behind.
+     */
+    suspend fun saveExpenseWithTemplate(
+        expense: ExpenseEntity,
+        template: ExpenseTemplateEntity?
+    ): ExpenseEntity {
+        return database.withTransaction {
+            val saved = saveExpense(expense)
+            if (template != null) {
+                saveTemplate(template)
+            }
+            saved
+        }
+    }
+
     suspend fun deleteExpense(expense: ExpenseEntity) {
         expenseDao.delete(expense)
     }
@@ -79,6 +100,10 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
 
     // ---- Categories ----
 
+    suspend fun getCategoryById(id: String): CategoryEntity? = categoryDao.getById(id)
+
+    suspend fun getAllCategoriesList(): List<CategoryEntity> = categoryDao.getAll()
+
     suspend fun createCustomCategory(
         name: String,
         icon: String = "category",
@@ -87,6 +112,9 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
         val trimmed = name.trim()
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalArgumentException("Category name cannot be empty."))
+        }
+        if (trimmed.length > 80) {
+            return Result.failure(IllegalArgumentException("Category name must be 80 characters or fewer."))
         }
         val existing = categoryDao.getAll()
         if (existing.any { it.name.equals(trimmed, ignoreCase = true) && it.parentCategoryId == parentCategoryId }) {
@@ -99,16 +127,20 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
             categoryType = CategoryType.SUBCATEGORY,
             parentCategoryId = parentCategoryId,
             isDefault = false,
-            isArchived = false
+            isArchived = false,
+            updatedAt = System.currentTimeMillis()
         )
         categoryDao.upsert(category)
         return Result.success(category)
     }
 
-    suspend fun updateCategoryName(id: String, newName: String): Result<Unit> {
+    suspend fun updateCategoryName(id: String, newName: String): Result<CategoryEntity> {
         val trimmed = newName.trim()
         if (trimmed.isEmpty()) {
             return Result.failure(IllegalArgumentException("Category name cannot be empty."))
+        }
+        if (trimmed.length > 80) {
+            return Result.failure(IllegalArgumentException("Category name must be 80 characters or fewer."))
         }
         val current = categoryDao.getById(id)
             ?: return Result.failure(IllegalArgumentException("Category not found."))
@@ -118,12 +150,15 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
         if (duplicate) {
             return Result.failure(IllegalArgumentException("A category named \"$trimmed\" already exists."))
         }
-        categoryDao.update(current.copy(name = trimmed))
-        return Result.success(Unit)
+        val updated = current.copy(name = trimmed, updatedAt = System.currentTimeMillis())
+        categoryDao.update(updated)
+        return Result.success(updated)
     }
 
-    suspend fun setCategoryArchived(id: String, archived: Boolean) {
-        categoryDao.setArchived(id, archived)
+    suspend fun setCategoryArchived(id: String, archived: Boolean): CategoryEntity? {
+        val now = System.currentTimeMillis()
+        categoryDao.setArchived(id, archived, now)
+        return categoryDao.getById(id)
     }
 
     suspend fun upsertCategoryFromCloud(category: CategoryEntity) {
@@ -142,7 +177,7 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
             }
             val refCount = expenseDao.countByCategoryReference(id)
             if (refCount > 0) {
-                categoryDao.setArchived(id, true)
+                categoryDao.setArchived(id, true, System.currentTimeMillis())
                 DeleteCategoryResult.ArchivedBecauseInUse
             } else {
                 categoryDao.deleteById(id)
@@ -153,14 +188,22 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
 
     // ---- Budgets ----
 
+    suspend fun getBudgetById(id: String): BudgetEntity? = budgetDao.getById(id)
+
+    suspend fun getBudgetForMonthAndCategory(year: Int, month: Int, categoryId: String?): BudgetEntity? =
+        budgetDao.getForMonthAndCategory(year, month, categoryId)
+
     suspend fun saveBudget(
         year: Int,
         month: Int,
         categoryId: String?,
         budgetAmountPaise: Long
     ): Result<BudgetEntity> {
-        if (budgetAmountPaise <= 0L) {
-            return Result.failure(IllegalArgumentException("Budget limit must be greater than ₹0."))
+        if (budgetAmountPaise !in 1L..MoneyUtils.MAX_AMOUNT_PAISE) {
+            return Result.failure(IllegalArgumentException("Budget limit must be between ₹0.01 and ₹100,00,00,000."))
+        }
+        if (year !in 2000..2100) {
+            return Result.failure(IllegalArgumentException("Budget year must be between 2000 and 2100."))
         }
         if (month !in 1..12) {
             return Result.failure(IllegalArgumentException("Invalid month."))
@@ -196,9 +239,14 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
         overwriteExisting: Boolean
     ): Result<List<Pair<BudgetEntity, Boolean>>> {
         return try {
+            val sourceCount = budgetDao.getAll().count { it.year == sourceYear && it.month == sourceMonth }
             val copied = database.withTransaction {
                 val all = budgetDao.getAll()
-                val sourceBudgets = all.filter { it.year == sourceYear && it.month == sourceMonth }
+                val sourceBudgets = all
+                    .filter { it.year == sourceYear && it.month == sourceMonth }
+                    .groupBy { it.categoryId }
+                    .values
+                    .map { list -> list.maxWith(compareBy<BudgetEntity> { it.updatedAt }.thenBy { it.id }) }
                 if (sourceBudgets.isEmpty()) {
                     return@withTransaction emptyList<Pair<BudgetEntity, Boolean>>()
                 }
@@ -235,10 +283,14 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
                 }
                 results
             }
-            if (copied.isEmpty()) {
-                Result.failure(IllegalStateException("No budgets to copy for this month."))
-            } else {
-                Result.success(copied)
+            when {
+                sourceCount == 0 -> Result.failure(IllegalStateException("No budgets to copy for this month."))
+                copied.isEmpty() -> Result.failure(
+                    IllegalStateException(
+                        "All limits from ${BudgetEntity.formatPeriodId(sourceYear, sourceMonth)} already exist in ${BudgetEntity.formatPeriodId(targetYear, targetMonth)}."
+                    )
+                )
+                else -> Result.success(copied)
             }
         } catch (e: Exception) {
             Result.failure(e)
@@ -257,10 +309,24 @@ class LedgerRepository(private val database: PocketLedgerDatabase) {
 
     suspend fun getAllTemplates(): List<ExpenseTemplateEntity> = templateDao.getAll()
 
+    suspend fun getTemplateById(id: String): ExpenseTemplateEntity? = templateDao.getById(id)
+
     suspend fun saveTemplate(template: ExpenseTemplateEntity) {
-        templateDao.upsert(template)
-        templateDao.getById(template.id)
-            ?: throw IllegalStateException("Local Room read-back failed for template ${template.id}.")
+        val trimmedName = template.templateName.trim()
+        require(trimmedName.isNotEmpty()) { "Template name cannot be empty." }
+        require(trimmedName.length <= 80) { "Template name must be 80 characters or fewer." }
+        require(template.defaultAmountPaise in 1L..MoneyUtils.MAX_AMOUNT_PAISE) {
+            "Template amount must be between ₹0.01 and ₹100,00,00,000."
+        }
+        val normalized = template.copy(
+            templateName = trimmedName,
+            startingLocation = template.startingLocation?.trim()?.takeIf { it.isNotEmpty() }?.take(120),
+            destination = template.destination?.trim()?.takeIf { it.isNotEmpty() }?.take(120),
+            paymentMethod = template.paymentMethod?.trim()?.takeIf { it.isNotEmpty() }?.take(40)
+        )
+        templateDao.upsert(normalized)
+        templateDao.getById(normalized.id)
+            ?: throw IllegalStateException("Local Room read-back failed for template ${normalized.id}.")
     }
 
     /**

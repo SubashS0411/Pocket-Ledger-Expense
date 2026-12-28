@@ -482,7 +482,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "Pocket Ledger v2.1 · Room v${com.example.data.local.PocketLedgerDatabase.DATABASE_VERSION} + Firestore cloud sync",
+                                text = "Pocket Ledger v${com.example.BuildConfig.VERSION_NAME} · Room v${com.example.data.local.PocketLedgerDatabase.DATABASE_VERSION} + Firestore cloud sync",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

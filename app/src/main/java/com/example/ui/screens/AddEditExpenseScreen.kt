@@ -165,14 +165,15 @@ fun AddEditExpenseScreen(
             }
         )
     }
-    var selectedSubcategoryId by remember(existingExpense, initialTemplate, initialFoodSubcategoryId, initialSubcategoryId) {
+    var selectedSubcategoryId by remember(existingExpense, initialTemplate, initialFoodSubcategoryId, initialCategoryId, initialSubcategoryId) {
         mutableStateOf(
             when {
                 existingExpense != null -> existingExpense.subcategoryId
                 initialTemplate != null -> initialTemplate.subcategoryId
                 initialSubcategoryId != null -> initialSubcategoryId
                 initialFoodSubcategoryId != null -> initialFoodSubcategoryId
-                else -> DefaultCategories.BREAKFAST
+                initialCategoryId == null || initialCategoryId == DefaultCategories.FOOD -> DefaultCategories.BREAKFAST
+                else -> null
             }
         )
     }
@@ -259,9 +260,9 @@ fun AddEditExpenseScreen(
     }
 
     fun validateAndSave() {
-        val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
+        val paise = MoneyUtils.parseValidAmountInrToPaise(amountInput)
         if (paise == null) {
-            amountError = "Enter a valid amount greater than ₹0"
+            amountError = "Enter a valid amount between ₹0.01 and ₹100,00,00,000"
             return
         }
         if (!DateTimeUtils.isValidTimestamp(spentAtMillis)) {

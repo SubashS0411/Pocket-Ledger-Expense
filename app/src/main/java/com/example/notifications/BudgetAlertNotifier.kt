@@ -60,8 +60,8 @@ class BudgetAlertNotifier(context: Context) {
             NotificationManagerCompat.from(appContext).areNotificationsEnabled()
     }
 
-    fun notifyAlerts(payloads: List<BudgetAlertNotificationPayload>): Boolean {
-        if (payloads.isEmpty() || !areNotificationsEnabled()) return false
+    fun notifyAlerts(payloads: List<BudgetAlertNotificationPayload>): Set<String> {
+        if (payloads.isEmpty() || !areNotificationsEnabled()) return emptySet()
         ensureChannel()
         val manager = NotificationManagerCompat.from(appContext)
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
@@ -74,7 +74,7 @@ class BudgetAlertNotifier(context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        var postedAny = false
+        val postedKeys = mutableSetOf<String>()
         payloads.forEach { alert ->
             val priority = if (alert.level == BudgetAlertLevel.EXCEEDED_100) {
                 NotificationCompat.PRIORITY_HIGH
@@ -93,12 +93,12 @@ class BudgetAlertNotifier(context: Context) {
                 .build()
             try {
                 manager.notify(alert.dedupKey.hashCode(), notification)
-                postedAny = true
+                postedKeys.add(alert.dedupKey)
             } catch (_: SecurityException) {
-                return postedAny
+                return postedKeys
             }
         }
-        return postedAny
+        return postedKeys
     }
 
     companion object {

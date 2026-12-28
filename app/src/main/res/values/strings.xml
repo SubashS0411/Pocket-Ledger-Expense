@@ -31,7 +31,7 @@
     <string name="cd_switch_to_dark_mode">Switch to dark mode</string>
     <string name="cd_switch_to_light_mode">Switch to light mode</string>
     <string name="budget_alert_channel_name">Budget Limit Alerts</string>
-    <string name="budget_alert_channel_desc">Alerts when monthly overall or category spending reaches 80% or exceeds 100% of your INR limit.</string>
+    <string name="budget_alert_channel_desc" formatted="false">Alerts when monthly overall or category spending reaches 80% or exceeds 100% of your INR limit.</string>
     <string name="auto_backup_policy_title">Android Auto Backup Disabled</string>
-    <string name="auto_backup_policy_desc">Your ledger stays strictly on this device. Automatic cloud backup is explicitly disabled. Use CSV export or JSON backup below to save your own copies.</string>
+    <string name="auto_backup_policy_desc">Android Auto Backup is explicitly disabled. Your ledger is stored locally in Room and synced only to your signed-in Google account in Cloud Firestore. Use CSV export or JSON backup below to save your own copies.</string>
 </resources>

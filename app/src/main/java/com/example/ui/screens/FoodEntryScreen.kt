@@ -274,7 +274,7 @@ fun FoodEntryScreen(
                             OutlinedTextField(
                                 value = amountInput,
                                 onValueChange = { next ->
-                                    if (next.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                                    if (next.length <= 12 && next.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
                                         amountInput = next
                                         errorMessage = null
                                         onClearError()
@@ -433,9 +433,13 @@ fun FoodEntryScreen(
                     Button(
                         enabled = !isSaving,
                         onClick = {
-                            val paise = MoneyUtils.parseInrToPaise(amountInput)
-                            if (paise == null || paise <= 0L) {
-                                errorMessage = "Enter a valid meal amount greater than ₹0."
+                            val paise = MoneyUtils.parseValidAmountInrToPaise(amountInput)
+                            if (paise == null) {
+                                errorMessage = "Enter a valid meal amount between ₹0.01 and ₹100,00,00,000."
+                                return@Button
+                            }
+                            if (!DateTimeUtils.isValidTimestamp(spentAtMillis)) {
+                                errorMessage = "Please select a valid meal date."
                                 return@Button
                             }
                             val now = System.currentTimeMillis()

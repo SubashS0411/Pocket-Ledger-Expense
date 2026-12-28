@@ -8,6 +8,7 @@ import com.example.data.local.entity.CategoryType
 import com.example.domain.DashboardSummary
 import com.example.domain.MoneyUtils
 import com.example.domain.ReportsSummary
+import com.example.domain.YearMonthKey
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -21,6 +22,7 @@ import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -74,9 +76,9 @@ data class SpendingHealthScore(
 
 sealed interface HealthScoreUiState {
     data object Idle : HealthScoreUiState
-    data object Loading : HealthScoreUiState
-    data class Success(val result: SpendingHealthScore) : HealthScoreUiState
-    data class Error(val message: String) : HealthScoreUiState
+    data class Loading(val scoredMonth: YearMonthKey? = null) : HealthScoreUiState
+    data class Success(val result: SpendingHealthScore, val scoredMonth: YearMonthKey? = null) : HealthScoreUiState
+    data class Error(val message: String, val scoredMonth: YearMonthKey? = null) : HealthScoreUiState
 }
 
 data class ExpenseClassification(
@@ -184,6 +186,8 @@ class AiAssistantViewModel : ViewModel() {
     private val fallbackCategorizeModel by lazy { createCategorizeModel(FALLBACK_MODEL, ThinkingLevel.MINIMAL) }
 
     private val conversationHistory = mutableListOf<Content>()
+    private var chatJob: Job? = null
+    private var chatGeneration: Int = 0
 
     private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
@@ -254,6 +258,7 @@ class AiAssistantViewModel : ViewModel() {
         val trimmed = userText.trim()
         if (trimmed.isEmpty() || _isChatBusy.value) return
 
+        val generation = chatGeneration
         val assistantMsgId = UUID.randomUUID().toString()
         _messages.update {
             it + ChatMessage(isUser = true, text = trimmed) +
@@ -268,14 +273,14 @@ class AiAssistantViewModel : ViewModel() {
             "[Updated snapshot: ${buildContextSnapshot(dashboard)}]\n$trimmed"
         }
 
-        viewModelScope.launch {
+        chatJob = viewModelScope.launch {
             try {
                 val replyText = runWithFallback(primaryChatModel, fallbackChatModel) { model ->
                     val chat = model.startChat(history = conversationHistory.toList())
                     val buffer = StringBuilder()
                     chat.sendMessageStream(promptWithContext).collect { chunk ->
                         val delta = chunk.text
-                        if (!delta.isNullOrEmpty()) {
+                        if (!delta.isNullOrEmpty() && generation == chatGeneration) {
                             buffer.append(delta)
                             val snapshot = buffer.toString()
                             _messages.update { list ->
@@ -289,6 +294,8 @@ class AiAssistantViewModel : ViewModel() {
                     }
                     buffer.toString()
                 }
+
+                if (generation != chatGeneration) return@launch
 
                 if (replyText.isNotBlank()) {
                     conversationHistory.add(content("user") { text(promptWithContext) })
@@ -308,6 +315,7 @@ class AiAssistantViewModel : ViewModel() {
                     }
                 }
             } catch (e: TimeoutCancellationException) {
+                if (generation != chatGeneration) return@launch
                 Log.e(TAG, "Chat timed out after fallback", e)
                 val err = "Request timed out. Check your connection and try again."
                 _chatError.value = err
@@ -319,6 +327,7 @@ class AiAssistantViewModel : ViewModel() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (generation != chatGeneration) return@launch
                 Log.e(TAG, "Chat failed", e)
                 val err = e.localizedMessage ?: "Failed to reach Gemini assistant."
                 _chatError.value = err
@@ -328,24 +337,34 @@ class AiAssistantViewModel : ViewModel() {
                     }
                 }
             } finally {
-                _isChatBusy.value = false
+                if (generation == chatGeneration) {
+                    _isChatBusy.value = false
+                }
             }
         }
     }
 
     fun clearChat() {
+        chatGeneration++
+        chatJob?.cancel()
+        chatJob = null
         conversationHistory.clear()
         _messages.value = emptyList()
         _chatError.value = null
+        _isChatBusy.value = false
     }
 
     fun evaluateSpendingHealth(reports: ReportsSummary) {
+        val targetMonth = reports.selectedMonth
         if (reports.monthTotalPaise <= 0L) {
-            _healthState.value = HealthScoreUiState.Error("Add at least one expense in ${reports.selectedMonth.shortLabel()} to score your spending.")
+            _healthState.value = HealthScoreUiState.Error(
+                "Add at least one expense in ${targetMonth.shortLabel()} to score your spending.",
+                scoredMonth = targetMonth
+            )
             return
         }
         viewModelScope.launch {
-            _healthState.value = HealthScoreUiState.Loading
+            _healthState.value = HealthScoreUiState.Loading(scoredMonth = targetMonth)
             try {
                 val catsSummary = reports.categoryTotals.joinToString("; ") {
                     "${it.categoryName}: ${MoneyUtils.formatInr(it.totalPaise, includeDecimals = false)} (${it.percentage.toInt()}%, ${it.transactionCount} txns)"
@@ -355,7 +374,7 @@ class AiAssistantViewModel : ViewModel() {
                         "Utilization: ${it.utilizationPercent.toInt()}%, Budget Remaining: ${MoneyUtils.formatInr(it.remainingPaise, includeDecimals = false)}"
                 } ?: "No monthly budget limit set yet."
 
-                val prompt = "Score this college student's monthly spending in India (${reports.selectedMonth.displayLabel()}).\n" +
+                val prompt = "Score this college student's monthly spending in India (${targetMonth.displayLabel()}).\n" +
                     "Month total: ${MoneyUtils.formatInr(reports.monthTotalPaise)}\n" +
                     "Previous month total: ${MoneyUtils.formatInr(reports.previousMonthTotalPaise)}\n" +
                     "Average daily spend: ${MoneyUtils.formatInr(reports.averageDailyPaise)}\n" +
@@ -372,7 +391,7 @@ class AiAssistantViewModel : ViewModel() {
                 }
 
                 if (jsonString.isBlank()) {
-                    _healthState.value = HealthScoreUiState.Error("Model returned an empty score.")
+                    _healthState.value = HealthScoreUiState.Error("Model returned an empty score.", scoredMonth = targetMonth)
                     return@launch
                 }
 
@@ -387,15 +406,15 @@ class AiAssistantViewModel : ViewModel() {
                     verdict = json.optString("verdict", ""),
                     actionTip = json.optString("actionTip", "")
                 )
-                _healthState.value = HealthScoreUiState.Success(scoreResult)
+                _healthState.value = HealthScoreUiState.Success(scoreResult, scoredMonth = targetMonth)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Health scoring timed out", e)
-                _healthState.value = HealthScoreUiState.Error("Scoring timed out. Please try again.")
+                _healthState.value = HealthScoreUiState.Error("Scoring timed out. Please try again.", scoredMonth = targetMonth)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Health scoring failed", e)
-                _healthState.value = HealthScoreUiState.Error(e.localizedMessage ?: "Failed to score spending.")
+                _healthState.value = HealthScoreUiState.Error(e.localizedMessage ?: "Failed to score spending.", scoredMonth = targetMonth)
             }
         }
     }
@@ -436,14 +455,18 @@ class AiAssistantViewModel : ViewModel() {
                 }
 
                 val json = JSONObject(jsonString)
-                val validIds = activeCats.map { it.id }.toSet()
-                val mainId = json.getString("mainCategoryId").takeIf { it in validIds }
+                val activeMainIds = activeCats.filter { it.categoryType == CategoryType.MAIN }.map { it.id }.toSet()
+                val activeSubsById = activeCats.filter { it.categoryType == CategoryType.SUBCATEGORY }.associateBy { it.id }
+                val mainId = json.optString("mainCategoryId").takeIf { it in activeMainIds }
                     ?: run {
                         _categorizeState.value = CategorizeUiState.Error("Suggested category was not found.")
                         return@launch
                     }
                 val rawSubId = if (json.has("subCategoryId") && !json.isNull("subCategoryId")) {
-                    json.optString("subCategoryId").takeIf { it.isNotBlank() && it in validIds }
+                    json.optString("subCategoryId").takeIf { id ->
+                        val sub = activeSubsById[id]
+                        sub != null && sub.parentCategoryId == mainId
+                    }
                 } else null
 
                 _categorizeState.value = CategorizeUiState.Success(

@@ -42,4 +42,12 @@ class MoneyUtilsTest {
         assertEquals("15.50", MoneyUtils.paiseToPlainInput(1550L))
         assertEquals("1234.05", MoneyUtils.paiseToPlainInput(123405L))
     }
+
+    @Test
+    fun `parseValidAmountInrToPaise enforces Firestore upper bound`() {
+        assertEquals(MoneyUtils.MAX_AMOUNT_PAISE, MoneyUtils.parseValidAmountInrToPaise("1000000000"))
+        assertNull(MoneyUtils.parseValidAmountInrToPaise("1000000000.01"))
+        assertNull(MoneyUtils.parseValidAmountInrToPaise("9999999999"))
+        assertNull(MoneyUtils.parseValidAmountInrToPaise("0"))
+    }
 }

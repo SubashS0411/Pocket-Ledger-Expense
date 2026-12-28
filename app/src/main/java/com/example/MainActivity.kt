@@ -64,8 +64,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
@@ -135,26 +138,10 @@ class MainActivity : ComponentActivity() {
         configureAppCheck(this, intent)
         enableEdgeToEdge()
 
-        val db = PocketLedgerDatabase.getInstance(applicationContext)
-        val repository = LedgerRepository(db)
-        val backupRepository = BackupRepository(db)
         val prefsManager = PreferencesManager(applicationContext)
         val databaseId = applicationContext.getString(R.string.firestore_database_id)
         val firestore = FirebaseFirestore.getInstance(databaseId)
         val cloudRepository = FirestoreCloudRepository(firestore)
-
-        val factory = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                return LedgerViewModel(
-                    repository = repository,
-                    backupRepository = backupRepository,
-                    preferencesManager = prefsManager,
-                    cloudRepository = cloudRepository,
-                    databaseId = databaseId
-                ) as T
-            }
-        }
 
         setContent {
             val themeMode by prefsManager.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
@@ -206,15 +193,42 @@ class MainActivity : ComponentActivity() {
                 )
             } else {
                     val uid = user.uid
-                    key(uid) {
-                        val viewModel: LedgerViewModel = viewModel(key = uid, factory = factory)
-                        val aiViewModel: AiAssistantViewModel = viewModel(key = uid)
-                        PocketLedgerApp(
-                            viewModel = viewModel,
-                            aiViewModel = aiViewModel,
-                            userEmail = user.email ?: user.displayName ?: "Signed in",
-                            databaseId = applicationContext.getString(R.string.firestore_database_id)
-                        )
+                    var ownerResolution by remember(uid) { mutableStateOf<Boolean?>(null) }
+                    LaunchedEffect(uid) {
+                        ownerResolution = prefsManager.resolveIsPrimaryLocalOwner(uid)
+                    }
+                    val isPrimaryOwner = ownerResolution
+                    if (isPrimaryOwner != null) {
+                        val userFactory = remember(uid, isPrimaryOwner) {
+                            val dbName = PocketLedgerDatabase.databaseNameForUser(uid, isPrimaryOwner)
+                            val userDb = PocketLedgerDatabase.getInstance(applicationContext, dbName)
+                            val repository = LedgerRepository(userDb)
+                            val backupRepository = BackupRepository(userDb)
+                            object : ViewModelProvider.Factory {
+                                @Suppress("UNCHECKED_CAST")
+                                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                                    return LedgerViewModel(
+                                        repository = repository,
+                                        backupRepository = backupRepository,
+                                        preferencesManager = prefsManager,
+                                        cloudRepository = cloudRepository,
+                                        databaseId = databaseId,
+                                        userId = uid,
+                                        isPrimaryOwner = isPrimaryOwner
+                                    ) as T
+                                }
+                            }
+                        }
+                        key(uid) {
+                            val viewModel: LedgerViewModel = viewModel(key = uid, factory = userFactory)
+                            val aiViewModel: AiAssistantViewModel = viewModel(key = uid)
+                            PocketLedgerApp(
+                                viewModel = viewModel,
+                                aiViewModel = aiViewModel,
+                                userEmail = user.email ?: user.displayName ?: "Signed in",
+                                databaseId = databaseId
+                            )
+                        }
                     }
                 }
             }
@@ -251,6 +265,7 @@ private fun PocketLedgerApp(
     val dashboardSummary by viewModel.dashboardSummary.collectAsStateWithLifecycle()
     val reportsSummary by viewModel.reportsSummary.collectAsStateWithLifecycle()
     val budgetDashboardSummary by viewModel.budgetDashboardSummary.collectAsStateWithLifecycle()
+    val currentMonthBudgetSummary by viewModel.currentMonthBudgetSummary.collectAsStateWithLifecycle()
     val budgetNotificationsEnabled by viewModel.budgetNotificationsEnabled.collectAsStateWithLifecycle()
     val storageDiagnostics by viewModel.storageDiagnostics.collectAsStateWithLifecycle()
     val selectedReportMonth by viewModel.selectedReportMonth.collectAsStateWithLifecycle()
@@ -277,9 +292,19 @@ private fun PocketLedgerApp(
         }
     }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(viewModel, alertNotifier) {
         viewModel.attachAlertNotifier(alertNotifier)
         hasNotificationPermission = alertNotifier.hasNotificationPermission()
+    }
+    DisposableEffect(lifecycleOwner, alertNotifier) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasNotificationPermission = alertNotifier.hasNotificationPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val handleToggleBudgetNotifications: (Boolean) -> Unit = { enable ->
@@ -358,6 +383,7 @@ private fun PocketLedgerApp(
                 isSavingExpense = true
                 saveFormError = null
                 viewModel.saveExpenseWithTemplate(expense, tpl) { savedLocally, errMsg ->
+                    if (!showBusScreen) return@saveExpenseWithTemplate
                     isSavingExpense = false
                     if (savedLocally) {
                         saveFormError = null
@@ -384,6 +410,7 @@ private fun PocketLedgerApp(
                 isSavingExpense = true
                 saveFormError = null
                 viewModel.saveExpenseWithTemplate(expense, tpl) { savedLocally, errMsg ->
+                    if (!showFoodScreen) return@saveExpenseWithTemplate
                     isSavingExpense = false
                     if (savedLocally) {
                         saveFormError = null
@@ -418,9 +445,11 @@ private fun PocketLedgerApp(
             onSmartCategorize = { note -> aiViewModel.suggestCategoryForExpense(note, categories) },
             onResetCategorize = { aiViewModel.resetCategorizeState() },
             onSave = { entity, isEdit ->
+                val submittedForm = activeForm
                 isSavingExpense = true
                 saveFormError = null
                 viewModel.saveExpense(entity, isEdit) { savedLocally, errMsg ->
+                    if (formRequest !== submittedForm) return@saveExpense
                     isSavingExpense = false
                     if (savedLocally) {
                         saveFormError = null
@@ -548,8 +577,8 @@ private fun PocketLedgerApp(
                             expenses = expenses,
                             categories = categories,
                             templates = templates,
-                            budgetAlertCount = budgetDashboardSummary.activeAlerts.size,
-                            hasExceededBudget = budgetDashboardSummary.exceededCount > 0,
+                            budgetAlertCount = currentMonthBudgetSummary.activeAlerts.size,
+                            hasExceededBudget = currentMonthBudgetSummary.exceededCount > 0,
                             onAddExpense = {
                                 saveFormError = null
                                 aiViewModel.resetCategorizeState()

@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.R
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.CategoryType
 import com.example.data.local.entity.ExpenseEntity
 import com.example.data.local.entity.ExpenseTemplateEntity
 import com.example.data.repository.LedgerRepository
@@ -25,6 +26,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
 private val VALID_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]+$")
+private val PERIOD_ID_REGEX = Regex("^[0-9]{4}-[0-9]{2}$")
+
+private fun normalizedCategoryType(raw: String): String =
+    if (raw == CategoryType.MAIN) CategoryType.MAIN else CategoryType.SUBCATEGORY
+
+private fun normalizedPeriodId(raw: String, year: Int, month: Int): String =
+    raw.takeIf { PERIOD_ID_REGEX.matches(it) } ?: BudgetEntity.formatPeriodId(year, month)
 
 data class CloudSyncResult(
     val pushedExpenses: Int = 0,
@@ -101,7 +109,7 @@ internal fun buildCategoryCreateMap(uid: String, category: CategoryEntity): Map<
         put("userId", uid)
         put("name", category.name.trim().ifEmpty { "Category" }.take(80))
         put("icon", category.icon.trim().ifEmpty { "category" }.take(60))
-        put("categoryType", category.categoryType)
+        put("categoryType", normalizedCategoryType(category.categoryType))
         put("parentCategoryId", category.parentCategoryId?.takeIf { VALID_ID_REGEX.matches(it) })
         put("defaultCategory", category.isDefault)
         put("archived", category.isArchived)
@@ -112,7 +120,7 @@ internal fun buildCategoryCreateMap(uid: String, category: CategoryEntity): Map<
 internal fun buildCategoryUpdateMap(category: CategoryEntity): Map<String, Any> = mapOf(
     "name" to category.name.trim().ifEmpty { "Category" }.take(80),
     "icon" to category.icon.trim().ifEmpty { "category" }.take(60),
-    "categoryType" to category.categoryType,
+    "categoryType" to normalizedCategoryType(category.categoryType),
     "parentCategoryId" to (category.parentCategoryId?.takeIf { VALID_ID_REGEX.matches(it) } ?: FieldValue.delete()),
     "archived" to category.isArchived,
     "updatedAt" to FieldValue.serverTimestamp()
@@ -122,12 +130,14 @@ internal fun buildBudgetCreateMap(uid: String, budget: BudgetEntity): Map<String
     require(budget.budgetAmountPaise in 1L..100_000_000_000L) { "Budget amount out of bounds." }
     val createdMs = budget.createdAt.coerceAtLeast(1L)
     val updatedMs = budget.updatedAt.coerceAtLeast(createdMs)
+    val safeYear = budget.year.coerceIn(2000, 2100)
+    val safeMonth = budget.month.coerceIn(1, 12)
     return buildMap<String, Any?> {
         put("userId", uid)
         put("categoryId", budget.categoryId?.takeIf { VALID_ID_REGEX.matches(it) })
-        put("year", budget.year.coerceIn(2000, 2100))
-        put("month", budget.month.coerceIn(1, 12))
-        put("periodId", budget.periodId.ifBlank { BudgetEntity.formatPeriodId(budget.year, budget.month) })
+        put("year", safeYear)
+        put("month", safeMonth)
+        put("periodId", normalizedPeriodId(budget.periodId, safeYear, safeMonth))
         put("budgetAmountPaise", budget.budgetAmountPaise)
         put("createdAtEpochMillis", createdMs)
         put("updatedAtEpochMillis", updatedMs)
@@ -140,11 +150,13 @@ internal fun buildBudgetUpdateMap(budget: BudgetEntity): Map<String, Any> {
     require(budget.budgetAmountPaise in 1L..100_000_000_000L) { "Budget amount out of bounds." }
     val createdMs = budget.createdAt.coerceAtLeast(1L)
     val updatedMs = budget.updatedAt.coerceAtLeast(createdMs)
+    val safeYear = budget.year.coerceIn(2000, 2100)
+    val safeMonth = budget.month.coerceIn(1, 12)
     return mapOf(
         "categoryId" to (budget.categoryId?.takeIf { VALID_ID_REGEX.matches(it) } ?: FieldValue.delete()),
-        "year" to budget.year.coerceIn(2000, 2100),
-        "month" to budget.month.coerceIn(1, 12),
-        "periodId" to budget.periodId.ifBlank { BudgetEntity.formatPeriodId(budget.year, budget.month) },
+        "year" to safeYear,
+        "month" to safeMonth,
+        "periodId" to normalizedPeriodId(budget.periodId, safeYear, safeMonth),
         "budgetAmountPaise" to budget.budgetAmountPaise,
         "updatedAtEpochMillis" to updatedMs,
         "updatedAt" to FieldValue.serverTimestamp()
@@ -454,10 +466,17 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
                     .map { it.toEntity() }
                 val remoteCatById = remoteCategories.associateBy { it.id }
                 val localCategories = ledgerRepository.allCategories.first()
-                val localCatIds = localCategories.map { it.id }.toSet()
+                val localCatById = localCategories.associateBy { it.id }
 
                 remoteCategories.forEach { remoteCat ->
-                    if (remoteCat.id !in localCatIds) {
+                    val local = localCatById[remoteCat.id]
+                    val differs = local != null && (
+                        remoteCat.name != local.name ||
+                            remoteCat.icon != local.icon ||
+                            remoteCat.isArchived != local.isArchived
+                        )
+                    val remoteIsNewer = local == null || (differs && remoteCat.updatedAt > local.updatedAt)
+                    if (remoteIsNewer) {
                         try {
                             ledgerRepository.upsertCategoryFromCloud(remoteCat)
                             syncedCats++
@@ -470,11 +489,13 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
                 }
                 localCategories.filter { !it.isDefault }.forEach { localCat ->
                     val remote = remoteCatById[localCat.id]
-                    val needsPush = remote == null ||
+                    val differs = remote != null && (
                         remote.name != localCat.name ||
-                        remote.icon != localCat.icon ||
-                        remote.isArchived != localCat.isArchived
-                    if (needsPush) {
+                            remote.icon != localCat.icon ||
+                            remote.isArchived != localCat.isArchived
+                        )
+                    val shouldPush = remote == null || (differs && localCat.updatedAt > remote.updatedAt)
+                    if (shouldPush) {
                         upsertCategory(localCat, isUpdate = remote != null)
                             .onSuccess { syncedCats++ }
                             .onFailure { recordFailure(it) }
@@ -525,7 +546,7 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
                 recordFailure(e)
             }
 
-            // 3. Budgets
+            // 3. Budgets (reconcile by both document ID and logical (year, month, categoryId) slot)
             currentPath = "users/$uid/budgets"
             try {
                 val remoteBudgets = userDoc(uid).collection("budgets").get().await()
@@ -534,11 +555,23 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
                 val localBudgets = ledgerRepository.allBudgets.first()
                 val localBudById = localBudgets.associateBy { it.id }
                 val remoteBudById = remoteBudgets.associateBy { it.id }
+                val localNewestBySlot = localBudgets
+                    .groupBy { Triple(it.year, it.month, it.categoryId) }
+                    .mapValues { (_, list) -> list.maxWith(compareBy<BudgetEntity> { it.updatedAt }.thenBy { it.id }) }
+                val remoteNewestBySlot = remoteBudgets
+                    .groupBy { Triple(it.year, it.month, it.categoryId) }
+                    .mapValues { (_, list) -> list.maxWith(compareBy<BudgetEntity> { it.updatedAt }.thenBy { it.id }) }
 
                 remoteBudgets.forEach { remote ->
-                    val local = localBudById[remote.id]
-                    if (local == null || remote.updatedAt > local.updatedAt) {
+                    val slot = Triple(remote.year, remote.month, remote.categoryId)
+                    val remoteSlotWinner = remoteNewestBySlot[slot]
+                    if (remoteSlotWinner != null && remoteSlotWinner.id != remote.id) return@forEach
+                    val localMatch = localBudById[remote.id] ?: localNewestBySlot[slot]
+                    if (localMatch == null || remote.updatedAt > localMatch.updatedAt) {
                         try {
+                            if (localMatch != null && localMatch.id != remote.id) {
+                                ledgerRepository.deleteBudget(localMatch.id)
+                            }
                             ledgerRepository.upsertBudgetFromCloud(remote)
                             syncedBudgets++
                         } catch (e: CancellationException) {
@@ -549,9 +582,17 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
                     }
                 }
                 localBudgets.forEach { local ->
-                    val remote = remoteBudById[local.id]
-                    if (remote == null || local.updatedAt > remote.updatedAt) {
-                        upsertBudget(local, isUpdate = remote != null)
+                    val slot = Triple(local.year, local.month, local.categoryId)
+                    val localSlotWinner = localNewestBySlot[slot]
+                    if (localSlotWinner != null && localSlotWinner.id != local.id) return@forEach
+                    val remoteMatch = remoteBudById[local.id] ?: remoteNewestBySlot[slot]
+                    if (remoteMatch == null || local.updatedAt > remoteMatch.updatedAt) {
+                        val budgetToPush = if (remoteMatch != null && remoteMatch.id != local.id) {
+                            local.copy(id = remoteMatch.id, createdAt = remoteMatch.createdAt)
+                        } else {
+                            local
+                        }
+                        upsertBudget(budgetToPush, isUpdate = remoteMatch != null)
                             .onSuccess { syncedBudgets++ }
                             .onFailure { recordFailure(it) }
                     }

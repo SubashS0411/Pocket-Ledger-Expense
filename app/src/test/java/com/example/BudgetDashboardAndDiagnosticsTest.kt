@@ -248,4 +248,40 @@ class BudgetDashboardAndDiagnosticsTest {
             mainExecutor.shutdown()
         }
     }
+
+    @Test
+    fun `calculator deduplicates duplicate month budgets by latest updatedAt and copyReports clear already-exist message`() = runTest {
+        val dec2026 = YearMonthKey(2026, 12)
+        val now = istMillis(2026, 12, 10, 12, 0)
+        val dupBudgets = listOf(
+            BudgetEntity("old-overall", null, 2026, 12, 400_000L, now - 5_000L, now - 5_000L, "2026-12"),
+            BudgetEntity("new-overall", null, 2026, 12, 600_000L, now - 1_000L, now, "2026-12"),
+            BudgetEntity("old-food", DefaultCategories.FOOD, 2026, 12, 100_000L, now - 5_000L, now - 5_000L, "2026-12"),
+            BudgetEntity("new-food", DefaultCategories.FOOD, 2026, 12, 250_000L, now - 1_000L, now, "2026-12")
+        )
+        val summary = BudgetDashboardCalculator.buildSummary(
+            expenses = emptyList(),
+            categories = DefaultCategories.all,
+            budgets = dupBudgets,
+            selectedMonth = dec2026,
+            nowMillis = now,
+            timeZone = istZone
+        )
+        assertEquals(600_000L, summary.overallStatus!!.status.budget.budgetAmountPaise)
+        assertEquals(1, summary.categoryStatuses.size)
+        assertEquals(250_000L, summary.totalCategoryBudgetedPaise)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = PocketLedgerDatabase.buildInMemory(context)
+        try {
+            val repo = LedgerRepository(db)
+            repo.saveBudget(2026, 11, null, 500_000L).getOrThrow()
+            repo.saveBudget(2026, 12, null, 600_000L).getOrThrow()
+            val copyErr = repo.copyBudgetsFromMonth(2026, 11, 2026, 12, overwriteExisting = false)
+            assertTrue(copyErr.isFailure)
+            assertTrue(copyErr.exceptionOrNull()!!.message!!.contains("already exist"))
+        } finally {
+            db.close()
+        }
+    }
 }

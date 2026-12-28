@@ -55,6 +55,8 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
 
     companion object {
         const val CURRENT_SCHEMA_VERSION = 2
+        private val PERIOD_ID_REGEX = Regex("^[0-9]{4}-[0-9]{2}$")
+        private val CSV_FORMULA_PREFIXES = charArrayOf('=', '+', '-', '@', '\t', '\r')
         private val CSV_HEADER = listOf(
             "id", "date", "time", "timezone", "currency", "amount_inr", "amount_paise",
             "category", "subcategory", "payment_method", "description",
@@ -81,13 +83,13 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 e.currencyCode.ifBlank { "INR" },
                 MoneyUtils.paiseToPlainInput(e.amountPaise),
                 e.amountPaise.toString(),
-                categories[e.categoryId]?.name ?: e.categoryNameSnapshot ?: e.categoryId,
-                e.subcategoryId?.let { categories[it]?.name } ?: e.subcategoryNameSnapshot.orEmpty(),
-                e.paymentMethod.orEmpty(),
-                e.description.orEmpty(),
-                e.journeyType.orEmpty(),
-                e.startingLocation.orEmpty(),
-                e.destination.orEmpty(),
+                sanitizeCsvText(categories[e.categoryId]?.name ?: e.categoryNameSnapshot ?: e.categoryId),
+                sanitizeCsvText(e.subcategoryId?.let { categories[it]?.name } ?: e.subcategoryNameSnapshot.orEmpty()),
+                sanitizeCsvText(e.paymentMethod.orEmpty()),
+                sanitizeCsvText(e.description.orEmpty()),
+                sanitizeCsvText(e.journeyType.orEmpty()),
+                sanitizeCsvText(e.startingLocation.orEmpty()),
+                sanitizeCsvText(e.destination.orEmpty()),
                 arrivalStr,
                 e.createdFromTemplate.toString()
             ).joinToString(",") { escapeCsv(it) }
@@ -129,6 +131,7 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     putNullable("parentCategoryId", c.parentCategoryId)
                     put("isDefault", c.isDefault)
                     put("isArchived", c.isArchived)
+                    put("updatedAt", c.updatedAt)
                 })
             }
         })
@@ -210,7 +213,7 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 val obj = categoriesJson.getJSONObject(idx)
                 val id = obj.getString("id").trim()
                 val name = obj.getString("name").trim()
-                require(id.isNotEmpty() && name.isNotEmpty()) { "Invalid category entry at index $idx." }
+                require(id.isNotEmpty() && name.isNotEmpty() && name.length <= 80) { "Invalid category entry at index $idx." }
                 CategoryEntity(
                     id = id,
                     name = name,
@@ -218,7 +221,8 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     categoryType = obj.optString("categoryType", "SUBCATEGORY"),
                     parentCategoryId = obj.optNullableString("parentCategoryId"),
                     isDefault = obj.optBoolean("isDefault", false),
-                    isArchived = obj.optBoolean("isArchived", false)
+                    isArchived = obj.optBoolean("isArchived", false),
+                    updatedAt = obj.optLong("updatedAt", 0L).coerceAtLeast(0L)
                 )
             }
 
@@ -232,13 +236,17 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 val categoryId = obj.getString("categoryId").trim()
                 val subcategoryId = obj.optNullableString("subcategoryId")
                 val spentAt = obj.getLong("spentAtEpochMillis")
+                val arrivalAt = obj.optNullableLong("arrivalAtEpochMillis")
                 require(id.isNotEmpty()) { "Expense missing ID at index $idx." }
-                require(amountPaise > 0L) { "Expense $id has non-positive amount." }
+                require(amountPaise in 1L..MoneyUtils.MAX_AMOUNT_PAISE) { "Expense $id has invalid amount." }
                 require(DateTimeUtils.isValidTimestamp(spentAt)) { "Expense $id has an invalid date." }
+                require(arrivalAt == null || arrivalAt >= spentAt) { "Expense $id has arrival before departure." }
                 require(categoryId in knownCategoryIds) { "Expense $id references unknown category $categoryId." }
                 if (subcategoryId != null) {
                     require(subcategoryId in knownCategoryIds) { "Expense $id references unknown subcategory $subcategoryId." }
                 }
+                val createdAt = obj.optLong("createdAtEpochMillis", spentAt).let { if (it > 0L) it else spentAt }
+                val updatedAt = obj.optLong("updatedAtEpochMillis", createdAt).coerceAtLeast(createdAt)
                 ExpenseEntity(
                     id = id,
                     amountPaise = amountPaise,
@@ -246,12 +254,12 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                     subcategoryId = subcategoryId,
                     spentAtEpochMillis = spentAt,
                     timeZoneId = obj.optString("timeZoneId", DateTimeUtils.currentTimeZoneId()),
-                    createdAtEpochMillis = obj.optLong("createdAtEpochMillis", spentAt),
-                    updatedAtEpochMillis = obj.optLong("updatedAtEpochMillis", spentAt),
+                    createdAtEpochMillis = createdAt,
+                    updatedAtEpochMillis = updatedAt,
                     paymentMethod = obj.optNullableString("paymentMethod"),
                     description = obj.optNullableString("description"),
                     journeyType = obj.optNullableString("journeyType"),
-                    arrivalAtEpochMillis = obj.optNullableLong("arrivalAtEpochMillis"),
+                    arrivalAtEpochMillis = arrivalAt,
                     startingLocation = obj.optNullableString("startingLocation"),
                     destination = obj.optNullableString("destination"),
                     currencyCode = obj.optString("currencyCode", "INR").ifBlank { "INR" },
@@ -268,18 +276,27 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 val amountPaise = obj.getLong("budgetAmountPaise")
                 val month = obj.getInt("month")
                 val year = obj.getInt("year")
-                require(id.isNotEmpty() && amountPaise > 0L && month in 1..12 && year in 2000..2100) {
+                val budgetCategoryId = obj.optNullableString("categoryId")
+                require(id.isNotEmpty() && amountPaise in 1L..MoneyUtils.MAX_AMOUNT_PAISE && month in 1..12 && year in 2000..2100) {
                     "Invalid budget entry at index $idx."
                 }
-                val periodId = obj.optNullableString("periodId") ?: BudgetEntity.formatPeriodId(year, month)
+                if (budgetCategoryId != null) {
+                    require(budgetCategoryId in knownCategoryIds) { "Budget $id references unknown category $budgetCategoryId." }
+                }
+                val rawPeriodId = obj.optNullableString("periodId")
+                val periodId = rawPeriodId?.takeIf { PERIOD_ID_REGEX.matches(it) }
+                    ?: BudgetEntity.formatPeriodId(year, month)
+                val now = System.currentTimeMillis()
+                val createdAt = obj.optLong("createdAt", now).let { if (it > 0L) it else now }
+                val updatedAt = obj.optLong("updatedAt", createdAt).coerceAtLeast(createdAt)
                 BudgetEntity(
                     id = id,
-                    categoryId = obj.optNullableString("categoryId"),
+                    categoryId = budgetCategoryId,
                     year = year,
                     month = month,
                     budgetAmountPaise = amountPaise,
-                    createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-                    updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
+                    createdAt = createdAt,
+                    updatedAt = updatedAt,
                     periodId = periodId
                 )
             }
@@ -291,22 +308,27 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 val name = obj.getString("templateName").trim()
                 val amountPaise = obj.getLong("defaultAmountPaise")
                 val categoryId = obj.getString("categoryId").trim()
-                require(id.isNotEmpty() && name.isNotEmpty() && amountPaise > 0L && categoryId in knownCategoryIds) {
+                val subcategoryId = obj.optNullableString("subcategoryId")
+                require(id.isNotEmpty() && name.isNotEmpty() && name.length <= 80 && amountPaise in 1L..MoneyUtils.MAX_AMOUNT_PAISE && categoryId in knownCategoryIds) {
                     "Invalid template entry at index $idx."
                 }
-                val created = obj.optLong("createdAt", System.currentTimeMillis())
-                val updated = obj.optLong("updatedAt", created)
+                if (subcategoryId != null) {
+                    require(subcategoryId in knownCategoryIds) { "Template $id references unknown subcategory $subcategoryId." }
+                }
+                val now = System.currentTimeMillis()
+                val created = obj.optLong("createdAt", now).let { if (it > 0L) it else now }
+                val updated = obj.optLong("updatedAt", created).coerceAtLeast(created)
                 ExpenseTemplateEntity(
                     id = id,
                     templateName = name,
                     categoryId = categoryId,
-                    subcategoryId = obj.optNullableString("subcategoryId"),
+                    subcategoryId = subcategoryId,
                     defaultAmountPaise = amountPaise,
                     paymentMethod = obj.optNullableString("paymentMethod"),
                     startingLocation = obj.optNullableString("startingLocation"),
                     destination = obj.optNullableString("destination"),
                     createdAt = created,
-                    updatedAt = updated.coerceAtLeast(created)
+                    updatedAt = updated
                 )
             }
 
@@ -403,6 +425,13 @@ class BackupRepository(private val database: PocketLedgerDatabase) {
                 }
             }
         }
+    }
+
+    private fun sanitizeCsvText(value: String): String {
+        if (value.isNotEmpty() && value[0] in CSV_FORMULA_PREFIXES) {
+            return "'$value"
+        }
+        return value
     }
 
     private fun escapeCsv(value: String): String {

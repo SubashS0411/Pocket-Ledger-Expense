@@ -156,9 +156,9 @@ fun BudgetScreen(
     }
 
     fun submitInlineBudget(categoryId: String?) {
-        val paise = MoneyUtils.parsePositiveInrToPaise(editorInput)
+        val paise = MoneyUtils.parseValidAmountInrToPaise(editorInput)
         if (paise == null) {
-            editorError = "Enter a valid INR limit greater than ₹0."
+            editorError = "Enter a valid INR limit between ₹0.01 and ₹100,00,00,000."
             return
         }
         isSavingInline = true

@@ -115,8 +115,10 @@ fun QuickTemplateOverrideSheet(
             OutlinedTextField(
                 value = amountInput,
                 onValueChange = {
-                    amountInput = it
-                    errorText = null
+                    if (it.length <= 12) {
+                        amountInput = it
+                        errorText = null
+                    }
                 },
                 label = { Text("Amount (₹)") },
                 prefix = {
@@ -192,9 +194,9 @@ fun QuickTemplateOverrideSheet(
             ) {
                 OutlinedButton(
                     onClick = {
-                        val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
+                        val paise = MoneyUtils.parseValidAmountInrToPaise(amountInput)
                         if (paise == null) {
-                            errorText = "Enter a valid amount greater than ₹0."
+                            errorText = "Enter a valid amount between ₹0.01 and ₹100,00,00,000."
                             return@OutlinedButton
                         }
                         onUpdateDefault(
@@ -223,9 +225,9 @@ fun QuickTemplateOverrideSheet(
 
                 Button(
                     onClick = {
-                        val paise = MoneyUtils.parsePositiveInrToPaise(amountInput)
+                        val paise = MoneyUtils.parseValidAmountInrToPaise(amountInput)
                         if (paise == null) {
-                            errorText = "Enter a valid amount greater than ₹0."
+                            errorText = "Enter a valid amount between ₹0.01 and ₹100,00,00,000."
                             return@Button
                         }
                         onLogOnce(paise, paymentMethod, noteInput.trim().takeIf { it.isNotEmpty() })

@@ -12,6 +12,9 @@ import kotlin.math.abs
  */
 object MoneyUtils {
 
+    /** Maximum single monetary amount allowed by Firestore rules (₹100,00,00,000 = 10^11 paise). */
+    const val MAX_AMOUNT_PAISE: Long = 100_000_000_000L
+
     /**
      * Parses a user-entered rupee string (e.g. "15", "15.5", "1,250.75", "₹40") into exact integer paise.
      * Returns null if malformed, blank, or has more than 2 decimal digits.
@@ -39,6 +42,14 @@ object MoneyUtils {
     fun parsePositiveInrToPaise(rawInput: String): Long? {
         val parsed = parseInrToPaise(rawInput) ?: return null
         return if (parsed > 0L) parsed else null
+    }
+
+    /**
+     * Validates that an input represents an INR amount within Firestore rules bounds (1..MAX_AMOUNT_PAISE).
+     */
+    fun parseValidAmountInrToPaise(rawInput: String): Long? {
+        val parsed = parseInrToPaise(rawInput) ?: return null
+        return if (parsed in 1L..MAX_AMOUNT_PAISE) parsed else null
     }
 
     /**

@@ -320,7 +320,7 @@ fun ReportsScreen(
             item {
                 SpendingHealthCheckCard(
                     state = healthState,
-                    monthLabel = summary.selectedMonth.shortLabel(),
+                    selectedMonth = summary.selectedMonth,
                     onRunCheck = onRunHealthCheck
                 )
             }
@@ -466,10 +466,17 @@ fun ReportsScreen(
 @Composable
 private fun SpendingHealthCheckCard(
     state: HealthScoreUiState,
-    monthLabel: String,
+    selectedMonth: YearMonthKey,
     onRunCheck: () -> Unit
 ) {
     val semantic = LocalLedgerColors.current
+    val monthLabel = selectedMonth.shortLabel()
+    val effectiveState = when (state) {
+        is HealthScoreUiState.Loading -> if (state.scoredMonth == null || state.scoredMonth == selectedMonth) state else HealthScoreUiState.Idle
+        is HealthScoreUiState.Success -> if (state.scoredMonth == null || state.scoredMonth == selectedMonth) state else HealthScoreUiState.Idle
+        is HealthScoreUiState.Error -> if (state.scoredMonth == null || state.scoredMonth == selectedMonth) state else HealthScoreUiState.Idle
+        HealthScoreUiState.Idle -> HealthScoreUiState.Idle
+    }
 
     LedgerCard(
         modifier = Modifier
@@ -514,17 +521,17 @@ private fun SpendingHealthCheckCard(
                         )
                     }
                 }
-                if (state is HealthScoreUiState.Success || state is HealthScoreUiState.Error) {
+                if (effectiveState is HealthScoreUiState.Success || effectiveState is HealthScoreUiState.Error) {
                     TextButton(
                         onClick = onRunCheck,
                         modifier = Modifier.testTag("health_check_retry_button")
                     ) {
-                        Text(if (state is HealthScoreUiState.Error) "Retry" else "Re-score")
+                        Text(if (effectiveState is HealthScoreUiState.Error) "Retry" else "Re-score")
                     }
                 }
             }
 
-            when (state) {
+            when (effectiveState) {
                 HealthScoreUiState.Idle -> {
                     Text(
                         text = "Score your month against student budget habits: budget limit adherence, food share, and commute efficiency.",
@@ -541,7 +548,7 @@ private fun SpendingHealthCheckCard(
                         Text("Run Health Check")
                     }
                 }
-                HealthScoreUiState.Loading -> {
+                is HealthScoreUiState.Loading -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -566,7 +573,7 @@ private fun SpendingHealthCheckCard(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = state.message,
+                            text = effectiveState.message,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.padding(12.dp)
@@ -574,7 +581,7 @@ private fun SpendingHealthCheckCard(
                     }
                 }
                 is HealthScoreUiState.Success -> {
-                    val result: SpendingHealthScore = state.result
+                    val result: SpendingHealthScore = effectiveState.result
                     val badgeColor = when (result.statusLabel) {
                         "On Track" -> semantic.success
                         "Over Limit" -> semantic.budgetOver

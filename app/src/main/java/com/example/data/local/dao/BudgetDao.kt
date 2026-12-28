@@ -18,9 +18,13 @@ interface BudgetDao {
     @Query("SELECT * FROM budgets")
     suspend fun getAll(): List<BudgetEntity>
 
+    @Query("SELECT * FROM budgets WHERE id = :id LIMIT 1")
+    suspend fun getById(id: String): BudgetEntity?
+
     @Query(
         "SELECT * FROM budgets WHERE year = :year AND month = :month " +
-            "AND ((:categoryId IS NULL AND categoryId IS NULL) OR categoryId = :categoryId) LIMIT 1"
+            "AND ((:categoryId IS NULL AND categoryId IS NULL) OR categoryId = :categoryId) " +
+            "ORDER BY updatedAt DESC, id ASC LIMIT 1"
     )
     suspend fun getForMonthAndCategory(year: Int, month: Int, categoryId: String?): BudgetEntity?
 

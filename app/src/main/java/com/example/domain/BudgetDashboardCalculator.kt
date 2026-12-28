@@ -127,9 +127,13 @@ object BudgetDashboardCalculator {
         }
 
         val periodId = BudgetEntity.formatPeriodId(selectedMonth.year, selectedMonth.month)
-        val monthBudgets = budgets.filter { it.year == selectedMonth.year && it.month == selectedMonth.month }
+        val monthBudgets = LedgerAnalyticsCalculator.deduplicateBudgetsByCategory(
+            budgets.filter { it.year == selectedMonth.year && it.month == selectedMonth.month }
+        )
         val prevMonth = selectedMonth.previousMonth()
-        val prevBudgetCount = budgets.count { it.year == prevMonth.year && it.month == prevMonth.month }
+        val prevBudgetCount = LedgerAnalyticsCalculator.deduplicateBudgetsByCategory(
+            budgets.filter { it.year == prevMonth.year && it.month == prevMonth.month }
+        ).size
 
         fun enrich(budget: BudgetEntity, label: String, iconKey: String, spentPaise: Long): EnrichedBudgetStatus {
             val base = LedgerAnalyticsCalculator.calculateBudgetStatus(budget, label, spentPaise)

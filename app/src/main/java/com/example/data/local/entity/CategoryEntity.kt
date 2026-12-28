@@ -1,5 +1,6 @@
 package com.example.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -24,5 +25,7 @@ data class CategoryEntity(
     val categoryType: String,
     val parentCategoryId: String? = null,
     val isDefault: Boolean = false,
-    val isArchived: Boolean = false
+    val isArchived: Boolean = false,
+    @ColumnInfo(defaultValue = "0")
+    val updatedAt: Long = 0L
 )

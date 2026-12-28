@@ -34,8 +34,8 @@ interface CategoryDao {
     @Update
     suspend fun update(category: CategoryEntity)
 
-    @Query("UPDATE categories SET isArchived = :archived WHERE id = :id")
-    suspend fun setArchived(id: String, archived: Boolean)
+    @Query("UPDATE categories SET isArchived = :archived, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun setArchived(id: String, archived: Boolean, updatedAt: Long = System.currentTimeMillis())
 
     @Query("DELETE FROM categories WHERE id = :id")
     suspend fun deleteById(id: String)

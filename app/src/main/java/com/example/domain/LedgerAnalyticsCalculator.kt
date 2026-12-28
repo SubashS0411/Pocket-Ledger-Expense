@@ -127,6 +127,18 @@ data class ReportsSummary(
  */
 object LedgerAnalyticsCalculator {
 
+    /**
+     * Picks the latest-updated budget per logical category slot (null = overall monthly)
+     * so duplicate rows from cross-device sync or backup merges never double-count.
+     */
+    fun deduplicateBudgetsByCategory(monthBudgets: List<BudgetEntity>): List<BudgetEntity> {
+        if (monthBudgets.size <= 1) return monthBudgets
+        return monthBudgets
+            .groupBy { it.categoryId }
+            .values
+            .map { list -> list.maxWith(compareBy<BudgetEntity> { it.updatedAt }.thenBy { it.id }) }
+    }
+
     fun calculateBudgetStatus(
         budget: BudgetEntity,
         categoryName: String,
@@ -196,7 +208,7 @@ object LedgerAnalyticsCalculator {
 
         val maxSpent = totals.maxOfOrNull { it.totalPaise } ?: 0L
         val expensesByCategory = monthExpenses.groupBy { it.categoryId }
-        val budgetByCategory = monthBudgets
+        val budgetByCategory = deduplicateBudgetsByCategory(monthBudgets)
             .filter { it.categoryId != null && it.budgetAmountPaise > 0L }
             .associateBy { it.categoryId!! }
 
@@ -350,9 +362,9 @@ object LedgerAnalyticsCalculator {
         val monthExpenses = expenses.filter { it.spentAtEpochMillis in monthStart until monthEnd }
         val monthTotal = monthExpenses.sumOf { it.amountPaise }
 
-        val currentMonthBudgets = budgets.filter {
-            it.year == currentMonth.year && it.month == currentMonth.month
-        }
+        val currentMonthBudgets = deduplicateBudgetsByCategory(
+            budgets.filter { it.year == currentMonth.year && it.month == currentMonth.month }
+        )
         val overallBudget = currentMonthBudgets.firstOrNull { it.categoryId == null }
 
         return DashboardSummary(
@@ -472,8 +484,10 @@ object LedgerAnalyticsCalculator {
         }
 
         val spentByCategory = monthExpenses.groupBy { it.categoryId }.mapValues { (_, list) -> list.sumOf { it.amountPaise } }
-        val budgetStatuses = budgets
-            .filter { it.year == selectedMonth.year && it.month == selectedMonth.month }
+        val selectedMonthBudgets = deduplicateBudgetsByCategory(
+            budgets.filter { it.year == selectedMonth.year && it.month == selectedMonth.month }
+        )
+        val budgetStatuses = selectedMonthBudgets
             .sortedBy { if (it.categoryId == null) 0 else 1 }
             .map { budget ->
                 val catName = if (budget.categoryId == null) {
@@ -485,9 +499,6 @@ object LedgerAnalyticsCalculator {
                 calculateBudgetStatus(budget, catName, spent)
             }
 
-        val selectedMonthBudgets = budgets.filter {
-            it.year == selectedMonth.year && it.month == selectedMonth.month
-        }
         return ReportsSummary(
             selectedMonth = selectedMonth,
             monthTotalPaise = monthTotal,

@@ -39,7 +39,7 @@ abstract class PocketLedgerDatabase : RoomDatabase() {
 
     companion object {
         const val DATABASE_NAME = "pocket_ledger.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         /**
          * Non-destructive migration adding currency/snapshot/template metadata to expenses,
@@ -320,27 +320,58 @@ abstract class PocketLedgerDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds updatedAt epoch millis to categories (with matching Room defaultValue = "0")
+         * so cloud sync can resolve category renames and archive state without clobbering newer edits.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `categories` ADD COLUMN `updatedAt` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_1_2,
-            MIGRATION_2_3
+            MIGRATION_2_3,
+            MIGRATION_3_4
         )
 
         @Volatile
         private var INSTANCE: PocketLedgerDatabase? = null
 
+        private val NAMED_INSTANCES: MutableMap<String, PocketLedgerDatabase> = mutableMapOf()
+
+        fun databaseNameForUser(uid: String, isPrimaryOwner: Boolean): String {
+            if (isPrimaryOwner) return DATABASE_NAME
+            val safeSuffix = uid.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(64)
+            return "pocket_ledger_user_${safeSuffix}.db"
+        }
+
         fun getInstance(context: Context): PocketLedgerDatabase {
             return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: buildDatabase(context.applicationContext).also { INSTANCE = it }
+                INSTANCE ?: buildDatabase(context.applicationContext, DATABASE_NAME).also {
+                    INSTANCE = it
+                    NAMED_INSTANCES[DATABASE_NAME] = it
+                }
             }
         }
 
-        private fun buildDatabase(appContext: Context): PocketLedgerDatabase {
+        fun getInstance(context: Context, databaseName: String): PocketLedgerDatabase {
+            if (databaseName == DATABASE_NAME) return getInstance(context)
+            return synchronized(this) {
+                NAMED_INSTANCES[databaseName] ?: buildDatabase(context.applicationContext, databaseName).also {
+                    NAMED_INSTANCES[databaseName] = it
+                }
+            }
+        }
+
+        private fun buildDatabase(appContext: Context, databaseName: String): PocketLedgerDatabase {
             lateinit var db: PocketLedgerDatabase
             val seedScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             db = Room.databaseBuilder(
                 appContext,
                 PocketLedgerDatabase::class.java,
-                DATABASE_NAME
+                databaseName
             )
                 .addMigrations(*ALL_MIGRATIONS)
                 .addCallback(object : Callback() {

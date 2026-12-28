@@ -43,6 +43,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 sealed interface CloudSyncState {
     data object Idle : CloudSyncState
@@ -83,8 +86,13 @@ class LedgerViewModel(
     val backupRepository: BackupRepository,
     private val preferencesManager: PreferencesManager,
     private val cloudRepository: FirestoreCloudRepository? = null,
-    private val databaseId: String = ""
+    private val databaseId: String = "",
+    private val userId: String? = null,
+    private val isPrimaryOwner: Boolean = true
 ) : ViewModel() {
+
+    private val isFullSyncRunning = AtomicBoolean(false)
+    private val pendingExpenseCloudDeletes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
     private var alertNotifier: BudgetAlertNotifier? = null
 
@@ -203,6 +211,32 @@ class LedgerViewModel(
         )
     )
 
+    /** Current calendar month budget alerts so Home never displays stale alerts from another selected month. */
+    val currentMonthBudgetSummary: StateFlow<BudgetDashboardSummary> = combine(
+        expenses,
+        categories,
+        budgets
+    ) { expList, catList, budgetList ->
+        val now = System.currentTimeMillis()
+        BudgetDashboardCalculator.buildSummary(
+            expenses = expList,
+            categories = catList,
+            budgets = budgetList,
+            selectedMonth = DateTimeUtils.yearMonthOf(now),
+            nowMillis = now
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        BudgetDashboardCalculator.buildSummary(
+            emptyList(),
+            emptyList(),
+            emptyList(),
+            DateTimeUtils.yearMonthOf(System.currentTimeMillis()),
+            System.currentTimeMillis()
+        )
+    )
+
     init {
         viewModelScope.launch {
             try {
@@ -221,10 +255,10 @@ class LedgerViewModel(
     }
 
     private suspend fun ensureStarterTemplatesSeededInternal() {
-        val alreadySeeded = preferencesManager.starterTemplatesSeeded.first()
+        val alreadySeeded = preferencesManager.getStarterTemplatesSeeded(userId, isPrimaryOwner)
         if (!alreadySeeded) {
             repository.restoreMissingStarterTemplates()
-            preferencesManager.setStarterTemplatesSeeded(true)
+            preferencesManager.setStarterTemplatesSeeded(true, userId, isPrimaryOwner)
         }
     }
 
@@ -243,7 +277,8 @@ class LedgerViewModel(
     ): String {
         val cloud = cloudRepository ?: return localSavedMessage
         val deferred = CompletableDeferred<Result<Unit>>()
-        val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+        // 0 = waiting inline, 1 = returned inline, 2 = timed out waiting for ACK
+        val handoffState = AtomicInteger(0)
         viewModelScope.launch {
             val result = try {
                 operation(cloud)
@@ -254,6 +289,7 @@ class LedgerViewModel(
                 Result.failure(e)
             }
             deferred.complete(result)
+            val wasTimedOut = handoffState.get() == 2
             result.onSuccess {
                 _cloudSyncState.value = CloudSyncState.Synced("$actionLabel synced")
                 recordCloudWrite("$actionLabel synced OK")
@@ -261,25 +297,24 @@ class LedgerViewModel(
                 val reason = friendlyError(err)
                 _cloudSyncState.value = CloudSyncState.Error(reason)
                 recordCloudWrite("$actionLabel failed: $reason")
-                if (timedOut.get()) {
+                if (wasTimedOut) {
                     emitMessage("Cloud sync failed for $actionLabel: $reason", isError = true)
                 }
             }
         }
 
         val immediate = withTimeoutOrNull(CLOUD_ACK_TIMEOUT_MS) { deferred.await() }
-        return when {
-            immediate == null -> {
-                timedOut.set(true)
-                _cloudSyncState.value = CloudSyncState.Syncing
-                recordCloudWrite("$actionLabel pending (timed out waiting for ACK)")
-                "$localSavedMessage · cloud sync pending"
-            }
-            immediate.isSuccess -> "$localSavedMessage & synced"
-            else -> {
-                val reason = friendlyError(immediate.exceptionOrNull() ?: IllegalStateException("Sync failed"))
-                _cloudSyncState.value = CloudSyncState.Error(reason)
-                recordCloudWrite("$actionLabel failed: $reason")
+        return if (immediate == null && handoffState.compareAndSet(0, 2)) {
+            _cloudSyncState.value = CloudSyncState.Syncing
+            recordCloudWrite("$actionLabel pending (timed out waiting for ACK)")
+            "$localSavedMessage · cloud sync pending"
+        } else {
+            handoffState.compareAndSet(0, 1)
+            val settled = immediate ?: deferred.await()
+            if (settled.isSuccess) {
+                "$localSavedMessage & synced"
+            } else {
+                val reason = friendlyError(settled.exceptionOrNull() ?: IllegalStateException("Sync failed"))
                 "$localSavedMessage · cloud sync failed: $reason"
             }
         }
@@ -287,27 +322,32 @@ class LedgerViewModel(
 
     fun syncNow(silent: Boolean = false) {
         val cloud = cloudRepository ?: return
-        if (_cloudSyncState.value is CloudSyncState.Syncing) return
+        if (!isFullSyncRunning.compareAndSet(false, true)) return
         viewModelScope.launch {
-            _cloudSyncState.value = CloudSyncState.Syncing
-            cloud.syncWithRoom(repository)
-                .onSuccess { res ->
-                    if (res.failedItems > 0) {
-                        val msg = "Partial sync (${res.failedItems} failed): ${res.firstErrorMessage ?: "Unknown error"}"
-                        _cloudSyncState.value = CloudSyncState.Error(msg)
-                        if (!silent) emitMessage(msg)
-                    } else {
-                        val summary = "Synced · ↑${res.pushedExpenses} ↓${res.pulledExpenses} expenses · " +
-                            "${res.syncedBudgets} budgets · ${res.syncedTemplates} templates"
-                        _cloudSyncState.value = CloudSyncState.Synced(summary)
-                        if (!silent) emitMessage(summary)
+            try {
+                _cloudSyncState.value = CloudSyncState.Syncing
+                cloud.syncWithRoom(repository)
+                    .onSuccess { res ->
+                        if (res.failedItems > 0) {
+                            val msg = "Partial sync (${res.failedItems} failed): ${res.firstErrorMessage ?: "Unknown error"}"
+                            _cloudSyncState.value = CloudSyncState.Error(msg)
+                            if (!silent) emitMessage(msg, isError = true)
+                        } else {
+                            val summary = "Synced · ↑${res.pushedExpenses} ↓${res.pulledExpenses} expenses · " +
+                                "${res.syncedBudgets} budgets · ${res.syncedTemplates} templates"
+                            _cloudSyncState.value = CloudSyncState.Synced(summary)
+                            if (!silent) emitMessage(summary)
+                        }
+                        refreshDiagnosticsInternal()
                     }
-                }
-                .onFailure { err ->
-                    val msg = friendlyError(err)
-                    _cloudSyncState.value = CloudSyncState.Error(msg)
-                    if (!silent) emitMessage("Cloud sync failed: $msg")
-                }
+                    .onFailure { err ->
+                        val msg = friendlyError(err)
+                        _cloudSyncState.value = CloudSyncState.Error(msg)
+                        if (!silent) emitMessage("Cloud sync failed: $msg", isError = true)
+                    }
+            } finally {
+                isFullSyncRunning.set(false)
+            }
         }
     }
 
@@ -462,16 +502,22 @@ class LedgerViewModel(
                 selectedMonth = month,
                 nowMillis = System.currentTimeMillis()
             )
-            val fired = preferencesManager.firedBudgetAlertKeys.first()
+            val fired = preferencesManager.getFiredBudgetAlertKeys(userId, isPrimaryOwner)
             val eval = BudgetDashboardCalculator.evaluateAlertCrossings(summary, fired)
             val notifyEnabled = preferencesManager.budgetNotificationsEnabled.first()
             if (eval.keysToRemove.isNotEmpty()) {
-                preferencesManager.updateFiredBudgetAlertKeys(emptySet(), eval.keysToRemove)
+                preferencesManager.updateFiredBudgetAlertKeys(emptySet(), eval.keysToRemove, userId, isPrimaryOwner)
             }
             if (notifyEnabled && eval.notificationsToPost.isNotEmpty()) {
-                val posted = alertNotifier?.notifyAlerts(eval.notificationsToPost) ?: false
-                if (posted) {
-                    preferencesManager.updateFiredBudgetAlertKeys(eval.keysToAdd, emptySet())
+                val postedDedupKeys = alertNotifier?.notifyAlerts(eval.notificationsToPost).orEmpty()
+                if (postedDedupKeys.isNotEmpty()) {
+                    val keysToPersist = mutableSetOf<String>()
+                    keysToPersist.addAll(postedDedupKeys)
+                    // When a 100% alert posts directly, also mark its paired 80% key so dropping back to 80..99% doesn't re-alert.
+                    postedDedupKeys.filter { it.endsWith("|100") }.forEach { key100 ->
+                        keysToPersist.add(key100.removeSuffix("|100") + "|80")
+                    }
+                    preferencesManager.updateFiredBudgetAlertKeys(keysToPersist, emptySet(), userId, isPrimaryOwner)
                 }
             }
         } catch (e: CancellationException) {
@@ -517,12 +563,17 @@ class LedgerViewModel(
         onLocalResult: (savedLocally: Boolean, errorMessage: String?) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val savedExpense = try {
-                val enriched = repository.saveExpense(expense)
-                if (template != null) {
-                    repository.saveTemplate(template)
+            val templateExistedBefore = if (template != null) {
+                try {
+                    repository.getTemplateById(template.id) != null
+                } catch (_: Exception) {
+                    false
                 }
-                enriched
+            } else {
+                false
+            }
+            val savedExpense = try {
+                repository.saveExpenseWithTemplate(expense, template)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -545,7 +596,7 @@ class LedgerViewModel(
             ) { cloud ->
                 val expRes = cloud.upsertExpense(savedExpense, isUpdate = false)
                 val tplRes = if (template != null) {
-                    cloud.upsertTemplate(template, isUpdate = false)
+                    cloud.upsertTemplate(template, isUpdate = templateExistedBefore)
                 } else {
                     Result.success(Unit)
                 }
@@ -574,11 +625,24 @@ class LedgerViewModel(
             evaluateAndNotifyBudgetAlerts(DateTimeUtils.yearMonthOf(expense.spentAtEpochMillis))
             _snackbarEvents.emit(LedgerSnackbarEvent("Expense deleted", undoExpense = expense))
             cloudRepository?.let { cloud ->
-                cloud.deleteExpense(expense.id).onFailure { err ->
-                    val reason = friendlyError(err)
-                    _cloudSyncState.value = CloudSyncState.Error(reason)
-                    recordCloudWrite("expense delete failed: $reason")
-                    emitMessage("Deleted locally · cloud delete failed: $reason", isError = true)
+                val deleteDone = CompletableDeferred<Unit>()
+                val previous = pendingExpenseCloudDeletes.put(expense.id, deleteDone)
+                try {
+                    previous?.await()
+                    cloud.deleteExpense(expense.id)
+                        .onSuccess {
+                            _cloudSyncState.value = CloudSyncState.Synced("expense deleted")
+                            recordCloudWrite("expense delete OK")
+                        }
+                        .onFailure { err ->
+                            val reason = friendlyError(err)
+                            _cloudSyncState.value = CloudSyncState.Error(reason)
+                            recordCloudWrite("expense delete failed: $reason")
+                            emitMessage("Deleted locally · cloud delete failed: $reason", isError = true)
+                        }
+                } finally {
+                    deleteDone.complete(Unit)
+                    pendingExpenseCloudDeletes.remove(expense.id, deleteDone)
                 }
             }
         }
@@ -600,7 +664,11 @@ class LedgerViewModel(
             val status = executeCloudWrite(
                 localSavedMessage = "Expense restored",
                 actionLabel = "expense restore"
-            ) { cloud -> cloud.upsertExpense(saved, isUpdate = false) }
+            ) { cloud ->
+                // Serialize behind any in-flight cloud delete for this ID so Undo never races server deletion.
+                pendingExpenseCloudDeletes[saved.id]?.await()
+                cloud.upsertExpense(saved, isUpdate = false)
+            }
             emitMessage(status, isError = status.contains("failed", ignoreCase = true))
         }
     }
@@ -618,7 +686,10 @@ class LedgerViewModel(
         viewModelScope.launch {
             _activeLoggingTemplateId.value = template.id
             val saved = try {
-                val categoriesById = categories.value.associateBy { it.id }
+                val categoriesById = categories.value
+                    .takeIf { it.isNotEmpty() }
+                    ?.associateBy { it.id }
+                    ?: repository.getAllCategoriesList().associateBy { it.id }
                 val expense = StarterCollegeTemplates.buildExpenseFromTemplate(
                     template = template,
                     categoriesById = categoriesById,
@@ -691,12 +762,25 @@ class LedgerViewModel(
             evaluateAndNotifyBudgetAlerts(DateTimeUtils.yearMonthOf(expense.spentAtEpochMillis))
             val label = expense.description?.takeIf { it.isNotBlank() } ?: "expense"
             cloudRepository?.let { cloud ->
-                cloud.deleteExpense(expense.id).onFailure { err ->
-                    val reason = friendlyError(err)
-                    _cloudSyncState.value = CloudSyncState.Error(reason)
-                    recordCloudWrite("undo delete failed: $reason")
-                    emitMessage("Undone locally · cloud delete failed: $reason", isError = true)
-                    return@launch
+                val deleteDone = CompletableDeferred<Unit>()
+                val previous = pendingExpenseCloudDeletes.put(expense.id, deleteDone)
+                try {
+                    previous?.await()
+                    cloud.deleteExpense(expense.id)
+                        .onSuccess {
+                            _cloudSyncState.value = CloudSyncState.Synced("undo delete synced")
+                            recordCloudWrite("undo delete OK")
+                        }
+                        .onFailure { err ->
+                            val reason = friendlyError(err)
+                            _cloudSyncState.value = CloudSyncState.Error(reason)
+                            recordCloudWrite("undo delete failed: $reason")
+                            emitMessage("Undone locally · cloud delete failed: $reason", isError = true)
+                            return@launch
+                        }
+                } finally {
+                    deleteDone.complete(Unit)
+                    pendingExpenseCloudDeletes.remove(expense.id, deleteDone)
                 }
             }
             emitMessage("Undone $label")
@@ -720,13 +804,15 @@ class LedgerViewModel(
                 Result.failure(e)
             }
             res.onSuccess { cat ->
+                recordLocalWrite("Added category (${cat.name})")
+                refreshDiagnosticsInternal()
                 val status = executeCloudWrite(
                     localSavedMessage = "Added \"${cat.name}\"",
                     actionLabel = "category"
                 ) { cloud -> cloud.upsertCategory(cat, isUpdate = false) }
                 val hasError = status.contains("failed", ignoreCase = true)
                 onStatus(status, hasError)
-                emitMessage(status)
+                emitMessage(status, isError = hasError)
             }.onFailure { err ->
                 val msg = friendlyError(err)
                 onStatus(msg, true)
@@ -749,22 +835,20 @@ class LedgerViewModel(
             } catch (e: Exception) {
                 Result.failure(e)
             }
-            res.onSuccess {
-                val updated = categories.value.firstOrNull { it.id == id }?.copy(name = newName.trim())
-                val status = if (updated != null) {
-                    executeCloudWrite(
-                        localSavedMessage = "Category updated",
-                        actionLabel = "category"
-                    ) { cloud -> cloud.upsertCategory(updated, isUpdate = true) }
-                } else {
-                    "Category updated"
-                }
-                onStatus(status, status.contains("failed", ignoreCase = true))
-                emitMessage(status)
+            res.onSuccess { updated ->
+                recordLocalWrite("Renamed category (${updated.name})")
+                refreshDiagnosticsInternal()
+                val status = executeCloudWrite(
+                    localSavedMessage = "Category updated",
+                    actionLabel = "category"
+                ) { cloud -> cloud.upsertCategory(updated, isUpdate = true) }
+                val hasError = status.contains("failed", ignoreCase = true)
+                onStatus(status, hasError)
+                emitMessage(status, isError = hasError)
             }.onFailure { err ->
                 onStatus(friendlyError(err), true)
             }
-            onResult(res)
+            onResult(res.map { })
         }
     }
 
@@ -774,25 +858,27 @@ class LedgerViewModel(
         onStatus: (String, Boolean) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            try {
+            val updated = try {
                 repository.setCategoryArchived(id, archived)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val msg = "Could not update category: ${friendlyError(e)}"
                 onStatus(msg, true)
-                emitMessage(msg)
+                emitMessage(msg, isError = true)
                 return@launch
             }
-            val updated = categories.value.firstOrNull { it.id == id }?.copy(isArchived = archived)
+            recordLocalWrite(if (archived) "Archived category" else "Restored category")
+            refreshDiagnosticsInternal()
             val baseMsg = if (archived) "Category archived" else "Category restored"
             val status = if (updated != null) {
                 executeCloudWrite(baseMsg, "category") { cloud -> cloud.upsertCategory(updated, isUpdate = true) }
             } else {
                 baseMsg
             }
-            onStatus(status, status.contains("failed", ignoreCase = true))
-            emitMessage(status)
+            val hasError = status.contains("failed", ignoreCase = true)
+            onStatus(status, hasError)
+            emitMessage(status, isError = hasError)
         }
     }
 
@@ -808,32 +894,38 @@ class LedgerViewModel(
             } catch (e: Exception) {
                 val msg = "Could not delete category: ${friendlyError(e)}"
                 onStatus(msg, true)
-                emitMessage(msg)
+                emitMessage(msg, isError = true)
                 return@launch
             }
             when (outcome) {
                 DeleteCategoryResult.Deleted -> {
+                    recordLocalWrite("Deleted category")
+                    refreshDiagnosticsInternal()
                     val status = executeCloudWrite("Category deleted", "category") { cloud ->
                         cloud.deleteCategory(id)
                     }
-                    onStatus(status, status.contains("failed", ignoreCase = true))
-                    emitMessage(status)
+                    val hasError = status.contains("failed", ignoreCase = true)
+                    onStatus(status, hasError)
+                    emitMessage(status, isError = hasError)
                 }
                 DeleteCategoryResult.ArchivedBecauseInUse -> {
-                    val updated = categories.value.firstOrNull { it.id == id }?.copy(isArchived = true)
+                    val updated = repository.getCategoryById(id)
+                    recordLocalWrite("Archived in-use category")
+                    refreshDiagnosticsInternal()
                     val baseMsg = "Category has expenses — archived to protect history"
                     val status = if (updated != null) {
                         executeCloudWrite(baseMsg, "category") { cloud -> cloud.upsertCategory(updated, isUpdate = true) }
                     } else {
                         baseMsg
                     }
-                    onStatus(status, status.contains("failed", ignoreCase = true))
-                    emitMessage(status)
+                    val hasError = status.contains("failed", ignoreCase = true)
+                    onStatus(status, hasError)
+                    emitMessage(status, isError = hasError)
                 }
                 DeleteCategoryResult.CannotDeleteDefault -> {
                     val msg = "Default categories cannot be deleted"
                     onStatus(msg, true)
-                    emitMessage(msg)
+                    emitMessage(msg, isError = true)
                 }
             }
         }
@@ -850,8 +942,10 @@ class LedgerViewModel(
         onStatus: (String, Boolean) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val existedBefore = budgets.value.any {
-                it.year == year && it.month == month && it.categoryId == categoryId
+            val existedBefore = try {
+                repository.getBudgetForMonthAndCategory(year, month, categoryId) != null
+            } catch (_: Exception) {
+                false
             }
             val res = try {
                 repository.saveBudget(year, month, categoryId, amountPaise)
@@ -927,7 +1021,11 @@ class LedgerViewModel(
         onStatus: (String, Boolean) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val existingMonth = budgets.value.firstOrNull { it.id == id }?.let { YearMonthKey(it.year, it.month) }
+            val existingMonth = try {
+                repository.getBudgetById(id)?.let { YearMonthKey(it.year, it.month) }
+            } catch (_: Exception) {
+                null
+            }
             try {
                 repository.deleteBudget(id)
             } catch (e: CancellationException) {
@@ -956,7 +1054,11 @@ class LedgerViewModel(
         onStatus: (String, Boolean) -> Unit = { _, _ -> }
     ) {
         viewModelScope.launch {
-            val isUpdate = templates.value.any { it.id == template.id }
+            val isUpdate = try {
+                repository.getTemplateById(template.id) != null
+            } catch (_: Exception) {
+                false
+            }
             try {
                 repository.saveTemplate(template)
             } catch (e: CancellationException) {
@@ -990,14 +1092,17 @@ class LedgerViewModel(
             } catch (e: Exception) {
                 val msg = "Could not delete template: ${friendlyError(e)}"
                 onStatus(msg, true)
-                emitMessage(msg)
+                emitMessage(msg, isError = true)
                 return@launch
             }
+            recordLocalWrite("Deleted template (${id.take(8)})")
+            refreshDiagnosticsInternal()
             val status = executeCloudWrite("Template deleted", "template") { cloud ->
                 cloud.deleteTemplate(id)
             }
-            onStatus(status, status.contains("failed", ignoreCase = true))
-            emitMessage(status)
+            val hasError = status.contains("failed", ignoreCase = true)
+            onStatus(status, hasError)
+            emitMessage(status, isError = hasError)
         }
     }
 
@@ -1007,7 +1112,7 @@ class LedgerViewModel(
         viewModelScope.launch {
             val restored = try {
                 val added = repository.restoreMissingStarterTemplates()
-                preferencesManager.setStarterTemplatesSeeded(true)
+                preferencesManager.setStarterTemplatesSeeded(true, userId, isPrimaryOwner)
                 added
             } catch (e: CancellationException) {
                 throw e
@@ -1069,17 +1174,23 @@ class LedgerViewModel(
             try {
                 val result = backupRepository.restoreBackup(preview.payload, mode)
                 _restorePreview.value = null
+                recordLocalWrite("Restored backup (${mode.name}, ${result.expensesInserted} exp)")
+                refreshDiagnosticsInternal()
+                evaluateAndNotifyBudgetAlerts(DateTimeUtils.yearMonthOf(System.currentTimeMillis()))
                 val msg = when (mode) {
                     RestoreMode.MERGE -> "Merged ${result.expensesInserted} expenses (${result.expensesSkippedDuplicates} duplicates skipped)"
-                    RestoreMode.REPLACE -> "Restored ${result.expensesInserted} expenses, ${result.budgetsInserted} budgets, ${result.templatesInserted} templates"
+                    RestoreMode.REPLACE -> "Restored locally: ${result.expensesInserted} expenses, ${result.budgetsInserted} budgets, ${result.templatesInserted} templates"
                 }
                 emitMessage(msg)
+                if (mode == RestoreMode.MERGE && cloudRepository != null) {
+                    syncNow(silent = true)
+                }
                 onDone(result)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _restorePreview.value = null
-                emitMessage("Restore failed: ${friendlyError(e)}")
+                emitMessage("Restore failed: ${friendlyError(e)}", isError = true)
             }
         }
     }
