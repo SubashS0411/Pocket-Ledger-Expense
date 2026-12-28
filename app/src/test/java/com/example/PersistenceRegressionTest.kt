@@ -446,7 +446,12 @@ class PersistenceRegressionTest {
 
             val storedExpenses = db.expenseDao().getAll()
             assertEquals(2, storedExpenses.size)
-            assertEquals(1, db.templateDao().getAll().size)
+            val storedTemplates = db.templateDao().getAll()
+            assertTrue("Expected saved template vm-tpl-1", storedTemplates.any { it.id == "vm-tpl-1" })
+            assertTrue(
+                "Expected only vm-tpl-1 (plus optional 7 starter presets), got ${storedTemplates.size}",
+                storedTemplates.size == 1 || storedTemplates.size == 8
+            )
 
             val emitted = kotlinx.coroutines.withTimeout(5_000L) {
                 vm.expenses.first { it.size == 2 }
@@ -659,7 +664,7 @@ class PersistenceRegressionTest {
     }
 
     @Test
-    fun `multi-account database naming and preferences stay isolated per user`() = runTest {
+    fun `multi-account database naming and preferences stay isolated per user`() = kotlinx.coroutines.runBlocking {
         assertEquals(PocketLedgerDatabase.DATABASE_NAME, PocketLedgerDatabase.databaseNameForUser("uid_a", isPrimaryOwner = true))
         val secondaryName = PocketLedgerDatabase.databaseNameForUser("uid_b", isPrimaryOwner = false)
         assertTrue(secondaryName != PocketLedgerDatabase.DATABASE_NAME)
