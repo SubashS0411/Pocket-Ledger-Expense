@@ -131,6 +131,7 @@ fun HistoryScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategoryId by remember { mutableStateOf<String?>(null) }
+    var selectedSubcategoryId by remember { mutableStateOf<String?>(null) }
     var selectedMonth by remember { mutableStateOf<YearMonthKey?>(null) }
     var selectedDateKey by remember { mutableStateOf<DayKey?>(null) }
     var minAmountInput by remember { mutableStateOf("") }
@@ -143,10 +144,18 @@ fun HistoryScreen(
     var selectedDetailExpense by remember { mutableStateOf<ExpenseEntity?>(null) }
     var expensePendingDelete by remember { mutableStateOf<ExpenseEntity?>(null) }
 
+    val availableSubcategories = remember(categories, selectedCategoryId) {
+        val mainId = selectedCategoryId ?: return@remember emptyList()
+        categories.filter {
+            it.categoryType == CategoryType.SUBCATEGORY && it.parentCategoryId == mainId
+        }
+    }
+
     LaunchedEffect(pendingFilterRequest?.token) {
         val req = pendingFilterRequest ?: return@LaunchedEffect
         searchQuery = ""
         selectedCategoryId = req.categoryId
+        selectedSubcategoryId = null
         selectedMonth = req.month
         selectedDateKey = null
         minAmountInput = ""
@@ -165,13 +174,14 @@ fun HistoryScreen(
     }
 
     val filteredExpenses = remember(
-        expenses, searchQuery, selectedCategoryId, selectedMonth,
+        expenses, searchQuery, selectedCategoryId, selectedSubcategoryId, selectedMonth,
         selectedDateKey, minAmountPaise, maxAmountPaise, sortMode, categoriesById
     ) {
         val q = searchQuery.trim().lowercase()
         val matched = expenses.filter { exp ->
             val tz = TimeZone.getTimeZone(exp.timeZoneId.ifBlank { DateTimeUtils.currentTimeZoneId() })
             if (selectedCategoryId != null && exp.categoryId != selectedCategoryId) return@filter false
+            if (selectedSubcategoryId != null && exp.subcategoryId != selectedSubcategoryId) return@filter false
             if (selectedMonth != null && DateTimeUtils.yearMonthOf(exp.spentAtEpochMillis, tz) != selectedMonth) return@filter false
             if (selectedDateKey != null && DateTimeUtils.dayKeyOf(exp.spentAtEpochMillis, tz) != selectedDateKey) return@filter false
             if (minAmountPaise != null && exp.amountPaise < minAmountPaise) return@filter false
@@ -229,12 +239,13 @@ fun HistoryScreen(
 
     val filteredTotalPaise = remember(filteredExpenses) { filteredExpenses.sumOf { it.amountPaise } }
     val hasActiveFilter = searchQuery.isNotBlank() || selectedCategoryId != null ||
-        selectedMonth != null || selectedDateKey != null ||
+        selectedSubcategoryId != null || selectedMonth != null || selectedDateKey != null ||
         minAmountPaise != null || maxAmountPaise != null || sortMode != HistorySortMode.NEWEST
 
     fun resetAllFilters() {
         searchQuery = ""
         selectedCategoryId = null
+        selectedSubcategoryId = null
         selectedMonth = null
         selectedDateKey = null
         minAmountInput = ""
@@ -369,6 +380,7 @@ fun HistoryScreen(
                                 selected = selectedCategoryId == cat.id,
                                 onClick = {
                                     selectedCategoryId = if (selectedCategoryId == cat.id) null else cat.id
+                                    selectedSubcategoryId = null
                                 },
                                 label = { Text(cat.name) },
                                 modifier = Modifier.testTag("history_cat_${cat.id}")
@@ -380,6 +392,25 @@ fun HistoryScreen(
                                 Icon(Icons.Outlined.FilterList, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text("Reset")
+                            }
+                        }
+                    }
+
+                    if (availableSubcategories.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            availableSubcategories.forEach { sub ->
+                                FilterChip(
+                                    selected = selectedSubcategoryId == sub.id,
+                                    onClick = {
+                                        selectedSubcategoryId = if (selectedSubcategoryId == sub.id) null else sub.id
+                                    },
+                                    label = { Text(sub.name) },
+                                    modifier = Modifier.testTag("history_sub_${sub.id}")
+                                )
                             }
                         }
                     }

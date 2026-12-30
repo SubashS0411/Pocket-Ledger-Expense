@@ -435,6 +435,41 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    /**
+     * Syncs a locally restored starter template without failing on immutable createdAt
+     * or overwriting a customized remote template with the same deterministic ID.
+     */
+    suspend fun syncRestoredStarterTemplate(
+        template: ExpenseTemplateEntity,
+        ledgerRepository: LedgerRepository
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}/templates/${template.id}"
+        return try {
+            val uid = requireUserId()
+            val id = sanitizeFirestoreId(template.id)
+            val ref = userDoc(uid).collection("templates").document(id)
+            docPath = ref.path
+            val snap = ref.get().await()
+            if (snap.exists()) {
+                val remote = snap.toObject(
+                    TemplateCloudDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.toEntity()
+                if (remote != null) {
+                    ledgerRepository.saveTemplate(remote)
+                }
+            } else {
+                ref.set(buildTemplateCreateMap(uid, template)).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
     // ---- Fault-tolerant bidirectional sync between local Room and Firestore ----
 
     suspend fun syncWithRoom(ledgerRepository: LedgerRepository): Result<CloudSyncResult> {
@@ -690,16 +725,22 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
                 createdFromTemplate = false
             )
             ref.set(buildExpenseCreateMap(uid, probeExpense)).await()
+            val updatedProbe = probeExpense.copy(
+                amountPaise = 200L,
+                updatedAtEpochMillis = now + 1L,
+                description = "Diagnostic probe updated"
+            )
+            ref.update(buildExpenseUpdateMap(updatedProbe)).await()
             val snap = ref.get().await()
             if (!snap.exists()) {
                 return Result.failure(IllegalStateException("Write succeeded but read-back returned missing document."))
             }
             val readAmount = snap.getLong("amountPaise")
             ref.delete().await()
-            if (readAmount != 100L) {
-                return Result.failure(IllegalStateException("Read-back amount mismatch: expected 100, got $readAmount."))
+            if (readAmount != 200L) {
+                return Result.failure(IllegalStateException("Read-back amount mismatch: expected 200, got $readAmount."))
             }
-            Result.success("Firestore OK (write + read-back + delete verified)")
+            Result.success("Firestore OK (create + update + read-back + delete verified)")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

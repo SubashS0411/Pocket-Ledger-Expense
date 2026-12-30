@@ -154,6 +154,7 @@ class LedgerAnalyticsTest {
             timeZone = ist
         )
         assertEquals(4500L, summary.todayPaise)
+        assertEquals(1, summary.todayTransactionCount)
         assertEquals(7000L, summary.yesterdayPaise)
         assertEquals(-2500L, summary.todayVsYesterdayDeltaPaise)
     }

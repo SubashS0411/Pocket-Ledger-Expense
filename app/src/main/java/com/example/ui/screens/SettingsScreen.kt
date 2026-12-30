@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Shield
@@ -78,11 +79,13 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(
     themeMode: ThemeMode,
+    defaultPaymentMethod: String = "UPI",
     expenseCount: Int,
     customCategoryCount: Int,
     budgetCount: Int,
     templateCount: Int,
     onSelectThemeMode: (ThemeMode) -> Unit,
+    onSelectDefaultPaymentMethod: (String) -> Unit = {},
     onOpenBudgets: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenTemplates: () -> Unit,
@@ -228,16 +231,17 @@ fun SettingsScreen(
                                     val statusText = when (syncState) {
                                         CloudSyncState.Idle -> "Connected to Cloud Firestore"
                                         CloudSyncState.Syncing -> "Syncing with Firestore..."
+                                        is CloudSyncState.Pending -> "Pending offline: ${syncState.message}"
                                         is CloudSyncState.Synced -> syncState.message
                                         is CloudSyncState.Error -> "Sync issue: ${syncState.message}"
                                     }
                                     Text(
                                         text = statusText,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (syncState is CloudSyncState.Error) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = when (syncState) {
+                                            is CloudSyncState.Error -> MaterialTheme.colorScheme.error
+                                            is CloudSyncState.Pending -> semantic.budgetWarning
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         }
                                     )
                                     Text(
@@ -319,6 +323,45 @@ fun SettingsScreen(
                             labelOf = { it.label },
                             onSelect = onSelectThemeMode,
                             tagPrefix = "theme_mode"
+                        )
+                    }
+                }
+            }
+
+            // Default Payment Method Preference
+            item {
+                LedgerCard(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularSettingsIcon(
+                                icon = Icons.Outlined.Payments,
+                                fg = semantic.transportFg,
+                                bg = semantic.transportBg
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "Default Payment Method",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Preselected when logging new expenses",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        val paymentMethods = remember { listOf("UPI", "Cash", "Card", "Other") }
+                        SegmentedPillControl(
+                            options = paymentMethods,
+                            selected = if (defaultPaymentMethod in paymentMethods) defaultPaymentMethod else "UPI",
+                            labelOf = { it },
+                            onSelect = onSelectDefaultPaymentMethod,
+                            tagPrefix = "default_payment"
                         )
                     }
                 }

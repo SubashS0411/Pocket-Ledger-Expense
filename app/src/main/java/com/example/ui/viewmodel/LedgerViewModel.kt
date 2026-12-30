@@ -50,6 +50,7 @@ import java.util.concurrent.atomic.AtomicInteger
 sealed interface CloudSyncState {
     data object Idle : CloudSyncState
     data object Syncing : CloudSyncState
+    data class Pending(val message: String) : CloudSyncState
     data class Synced(val message: String) : CloudSyncState
     data class Error(val message: String) : CloudSyncState
 }
@@ -305,8 +306,8 @@ class LedgerViewModel(
 
         val immediate = withTimeoutOrNull(CLOUD_ACK_TIMEOUT_MS) { deferred.await() }
         return if (immediate == null && handoffState.compareAndSet(0, 2)) {
-            _cloudSyncState.value = CloudSyncState.Syncing
-            recordCloudWrite("$actionLabel pending (timed out waiting for ACK)")
+            _cloudSyncState.value = CloudSyncState.Pending("$actionLabel queued offline")
+            recordCloudWrite("$actionLabel pending (waiting for cloud ACK)")
             "$localSavedMessage · cloud sync pending"
         } else {
             handoffState.compareAndSet(0, 1)
@@ -624,25 +625,23 @@ class LedgerViewModel(
             refreshDiagnosticsInternal()
             evaluateAndNotifyBudgetAlerts(DateTimeUtils.yearMonthOf(expense.spentAtEpochMillis))
             _snackbarEvents.emit(LedgerSnackbarEvent("Expense deleted", undoExpense = expense))
-            cloudRepository?.let { cloud ->
-                val deleteDone = CompletableDeferred<Unit>()
-                val previous = pendingExpenseCloudDeletes.put(expense.id, deleteDone)
-                try {
-                    previous?.await()
-                    cloud.deleteExpense(expense.id)
-                        .onSuccess {
-                            _cloudSyncState.value = CloudSyncState.Synced("expense deleted")
-                            recordCloudWrite("expense delete OK")
-                        }
-                        .onFailure { err ->
-                            val reason = friendlyError(err)
-                            _cloudSyncState.value = CloudSyncState.Error(reason)
-                            recordCloudWrite("expense delete failed: $reason")
-                            emitMessage("Deleted locally · cloud delete failed: $reason", isError = true)
-                        }
-                } finally {
-                    deleteDone.complete(Unit)
-                    pendingExpenseCloudDeletes.remove(expense.id, deleteDone)
+            if (cloudRepository != null) {
+                val status = executeCloudWrite(
+                    localSavedMessage = "Deleted locally",
+                    actionLabel = "expense delete"
+                ) { cloud ->
+                    val deleteDone = CompletableDeferred<Unit>()
+                    val previous = pendingExpenseCloudDeletes.put(expense.id, deleteDone)
+                    try {
+                        previous?.await()
+                        cloud.deleteExpense(expense.id)
+                    } finally {
+                        deleteDone.complete(Unit)
+                        pendingExpenseCloudDeletes.remove(expense.id, deleteDone)
+                    }
+                }
+                if (status.contains("failed", ignoreCase = true)) {
+                    emitMessage(status, isError = true)
                 }
             }
         }
@@ -761,29 +760,25 @@ class LedgerViewModel(
             refreshDiagnosticsInternal()
             evaluateAndNotifyBudgetAlerts(DateTimeUtils.yearMonthOf(expense.spentAtEpochMillis))
             val label = expense.description?.takeIf { it.isNotBlank() } ?: "expense"
-            cloudRepository?.let { cloud ->
-                val deleteDone = CompletableDeferred<Unit>()
-                val previous = pendingExpenseCloudDeletes.put(expense.id, deleteDone)
-                try {
-                    previous?.await()
-                    cloud.deleteExpense(expense.id)
-                        .onSuccess {
-                            _cloudSyncState.value = CloudSyncState.Synced("undo delete synced")
-                            recordCloudWrite("undo delete OK")
-                        }
-                        .onFailure { err ->
-                            val reason = friendlyError(err)
-                            _cloudSyncState.value = CloudSyncState.Error(reason)
-                            recordCloudWrite("undo delete failed: $reason")
-                            emitMessage("Undone locally · cloud delete failed: $reason", isError = true)
-                            return@launch
-                        }
-                } finally {
-                    deleteDone.complete(Unit)
-                    pendingExpenseCloudDeletes.remove(expense.id, deleteDone)
+            if (cloudRepository == null) {
+                emitMessage("Undone $label")
+            } else {
+                val status = executeCloudWrite(
+                    localSavedMessage = "Undone $label",
+                    actionLabel = "undo delete"
+                ) { cloud ->
+                    val deleteDone = CompletableDeferred<Unit>()
+                    val previous = pendingExpenseCloudDeletes.put(expense.id, deleteDone)
+                    try {
+                        previous?.await()
+                        cloud.deleteExpense(expense.id)
+                    } finally {
+                        deleteDone.complete(Unit)
+                        pendingExpenseCloudDeletes.remove(expense.id, deleteDone)
+                    }
                 }
+                emitMessage(status, isError = status.contains("failed", ignoreCase = true))
             }
-            emitMessage("Undone $label")
         }
     }
 
@@ -1137,7 +1132,7 @@ class LedgerViewModel(
             ) { cloud ->
                 var firstError: Result<Unit>? = null
                 restored.forEach { tpl ->
-                    val res = cloud.upsertTemplate(tpl, isUpdate = false)
+                    val res = cloud.syncRestoredStarterTemplate(tpl, repository)
                     if (res.isFailure && firstError == null) {
                         firstError = res
                     }

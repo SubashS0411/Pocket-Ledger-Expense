@@ -11,15 +11,23 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.BarChart
@@ -29,6 +37,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.CloudOff
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
@@ -56,12 +65,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.Lifecycle
@@ -85,6 +97,8 @@ import com.example.data.repository.BackupRepository
 import com.example.data.repository.LedgerRepository
 import com.example.domain.YearMonthKey
 import com.example.notifications.BudgetAlertNotifier
+import com.example.ui.components.ForestTealAtmosphereBackground
+import com.example.ui.components.GlassSurfaceCard
 import com.example.ui.components.QuickTemplateOverrideSheet
 import com.example.ui.screens.AddEditExpenseScreen
 import com.example.ui.screens.AiAssistantScreen
@@ -106,6 +120,7 @@ import com.example.ui.viewmodel.AiAssistantViewModel
 import com.example.ui.viewmodel.LedgerViewModel
 import com.example.ui.viewmodel.UndoActionType
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -140,8 +155,12 @@ class MainActivity : ComponentActivity() {
 
         val prefsManager = PreferencesManager(applicationContext)
         val databaseId = applicationContext.getString(R.string.firestore_database_id)
-        val firestore = FirebaseFirestore.getInstance(databaseId)
-        val cloudRepository = FirestoreCloudRepository(firestore)
+        val firebaseInitialized = FirebaseApp.getApps(applicationContext).isNotEmpty()
+        val cloudRepository = if (firebaseInitialized) {
+            FirestoreCloudRepository(FirebaseFirestore.getInstance(databaseId))
+        } else {
+            null
+        }
 
         setContent {
             val themeMode by prefsManager.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
@@ -153,6 +172,21 @@ class MainActivity : ComponentActivity() {
             }
 
             PocketLedgerTheme(themeMode = themeMode) {
+                if (!firebaseInitialized || cloudRepository == null) {
+                    SideEffect {
+                        enableEdgeToEdge(
+                            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+                            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                        )
+                    }
+                    FirebaseConfigMissingScreen(
+                        isDarkTheme = effectiveDark,
+                        packageName = applicationContext.packageName,
+                        databaseId = databaseId
+                    )
+                    return@PocketLedgerTheme
+                }
+
                 var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
                 DisposableEffect(Unit) {
                     val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -621,6 +655,7 @@ private fun PocketLedgerApp(
                             onViewCategoryInHistory = openFilteredHistory,
                             onOpenBudgetSettings = { currentTab = MainTab.BUDGET },
                             onOpenAssistant = { showAssistantScreen = true },
+                            syncState = cloudSyncState,
                             isDarkTheme = isDarkTheme,
                             onToggleTheme = onToggleTheme
                         )
@@ -672,11 +707,13 @@ private fun PocketLedgerApp(
 
                         MainTab.SETTINGS -> SettingsScreen(
                             themeMode = themeMode,
+                            defaultPaymentMethod = defaultPaymentMethod,
                             expenseCount = expenses.size,
                             customCategoryCount = categories.count { !it.isDefault },
                             budgetCount = budgets.size,
                             templateCount = templates.size,
                             onSelectThemeMode = { viewModel.setThemeMode(it) },
+                            onSelectDefaultPaymentMethod = { viewModel.setDefaultPaymentMethod(it) },
                             onOpenBudgets = { showBudgetsDialog = true },
                             onOpenCategories = { showCategoriesDialog = true },
                             onOpenTemplates = { showTemplatesDialog = true },
@@ -788,5 +825,86 @@ private fun PocketLedgerApp(
             onConfirmRestore = { mode -> viewModel.confirmRestore(mode) },
             onDismiss = { viewModel.dismissRestorePreview() }
         )
+    }
+}
+
+@Composable
+private fun FirebaseConfigMissingScreen(
+    isDarkTheme: Boolean,
+    packageName: String,
+    databaseId: String
+) {
+    ForestTealAtmosphereBackground(isDark = isDarkTheme) {
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            GlassSurfaceCard(
+                shape = RoundedCornerShape(26.dp),
+                topAlpha = 0.20f,
+                bottomAlpha = 0.10f,
+                borderAlpha = 0.30f,
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudOff,
+                        contentDescription = null,
+                        tint = Color(0xFFFCD34D),
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        text = "Firebase Setup Required",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "Add your real google-services.json file to app/google-services.json and rebuild to enable Google Sign-In and Cloud Firestore sync.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFD2ECE5),
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    GlassSurfaceCard(
+                        shape = RoundedCornerShape(16.dp),
+                        topAlpha = 0.14f,
+                        bottomAlpha = 0.08f,
+                        borderAlpha = 0.22f,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Project ID: gen-lang-client-0697794394",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFA7F3D0)
+                            )
+                            Text(
+                                text = "Package: $packageName",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color(0xFFE6F6F2)
+                            )
+                            Text(
+                                text = "Database: $databaseId",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFCDE9E1)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

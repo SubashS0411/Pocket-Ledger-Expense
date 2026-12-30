@@ -98,7 +98,8 @@ data class DashboardSummary(
     val categoryTotalsMonth: List<CategoryTotal>,
     val overallBudgetStatus: BudgetStatus?,
     val categoryBreakdownsMonth: List<CategoryBreakdownItem> = emptyList(),
-    val currentMonth: YearMonthKey = DateTimeUtils.yearMonthOf(System.currentTimeMillis())
+    val currentMonth: YearMonthKey = DateTimeUtils.yearMonthOf(System.currentTimeMillis()),
+    val todayTransactionCount: Int = 0
 ) {
     val todayVsYesterdayDeltaPaise: Long
         get() = todayPaise - yesterdayPaise
@@ -367,8 +368,9 @@ object LedgerAnalyticsCalculator {
         )
         val overallBudget = currentMonthBudgets.firstOrNull { it.categoryId == null }
 
+        val todayExpenses = expenses.filter { it.spentAtEpochMillis in todayStart until todayEnd }
         return DashboardSummary(
-            todayPaise = totalInRange(expenses, todayStart, todayEnd),
+            todayPaise = todayExpenses.sumOf { it.amountPaise },
             yesterdayPaise = totalInRange(expenses, yesterdayStart, todayStart),
             weekPaise = totalInRange(expenses, weekStart, weekEnd),
             monthPaise = monthTotal,
@@ -377,7 +379,8 @@ object LedgerAnalyticsCalculator {
                 calculateBudgetStatus(it, "Overall Monthly Budget", monthTotal)
             },
             categoryBreakdownsMonth = buildCategoryBreakdowns(monthExpenses, categoriesById, currentMonthBudgets),
-            currentMonth = currentMonth
+            currentMonth = currentMonth,
+            todayTransactionCount = todayExpenses.size
         )
     }
 

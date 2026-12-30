@@ -25,16 +25,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.TrendingDown
+import androidx.compose.material.icons.automirrored.outlined.TrendingFlat
+import androidx.compose.material.icons.automirrored.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DirectionsBus
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Restaurant
-import androidx.compose.material.icons.outlined.TrendingDown
-import androidx.compose.material.icons.outlined.TrendingFlat
-import androidx.compose.material.icons.outlined.TrendingUp
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -85,6 +85,7 @@ import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.LocalLedgerColors
 import com.example.ui.theme.MoneyDisplayStyle
 import com.example.ui.theme.MoneyMediumStyle
+import com.example.ui.viewmodel.CloudSyncState
 import kotlin.math.abs
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -108,6 +109,7 @@ fun HomeScreen(
     onViewCategoryInHistory: (categoryId: String, month: YearMonthKey) -> Unit = { _, _ -> },
     onOpenBudgetSettings: () -> Unit,
     onOpenAssistant: () -> Unit = {},
+    syncState: CloudSyncState = CloudSyncState.Idle,
     budgetAlertCount: Int = 0,
     hasExceededBudget: Boolean = false,
     isDarkTheme: Boolean = false,
@@ -135,9 +137,21 @@ fun HomeScreen(
         else -> "Same as yesterday"
     }
     val deltaIcon = when {
-        delta > 0L -> Icons.Outlined.TrendingUp
-        delta < 0L -> Icons.Outlined.TrendingDown
-        else -> Icons.Outlined.TrendingFlat
+        delta > 0L -> Icons.AutoMirrored.Outlined.TrendingUp
+        delta < 0L -> Icons.AutoMirrored.Outlined.TrendingDown
+        else -> Icons.AutoMirrored.Outlined.TrendingFlat
+    }
+    val syncStatusLabel = when (syncState) {
+        CloudSyncState.Idle -> "Local"
+        CloudSyncState.Syncing -> "Syncing…"
+        is CloudSyncState.Pending -> "Pending sync"
+        is CloudSyncState.Synced -> "Synced"
+        is CloudSyncState.Error -> "Sync issue"
+    }
+    val todayTxnLabel = when (summary.todayTransactionCount) {
+        0 -> "0 txns"
+        1 -> "1 txn"
+        else -> "${summary.todayTransactionCount} txns"
     }
 
     val canopyBrush = if (isDark) {
@@ -219,11 +233,16 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "$todayLabel · ₹ INR · Cloud Sync",
+                                text = "$todayLabel · ₹ INR · $syncStatusLabel",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (syncState is CloudSyncState.Error) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("home_sync_status")
                             )
                         }
                     }
@@ -307,9 +326,10 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "TODAY'S SPENDING",
+                                    text = "TODAY'S SPENDING · ${todayTxnLabel.uppercase()}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color(0xFFD5F5EC)
+                                    color = Color(0xFFD5F5EC),
+                                    modifier = Modifier.testTag("home_today_txn_count")
                                 )
                                 Surface(
                                     color = Color.White.copy(alpha = 0.16f),
@@ -786,7 +806,7 @@ fun HomeScreen(
                 if (recentExpenses.isEmpty()) {
                     LedgerCard(modifier = Modifier.fillMaxWidth()) {
                         EmptyLedgerState(
-                            icon = Icons.Outlined.ReceiptLong,
+                            icon = Icons.AutoMirrored.Outlined.ReceiptLong,
                             title = "No expenses yet",
                             description = "Use Bus, Food, Xerox, or Other above to record your first transaction.",
                             action = {
