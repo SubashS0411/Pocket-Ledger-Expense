@@ -200,23 +200,37 @@ internal fun buildTemplateUpdateMap(template: ExpenseTemplateEntity): Map<String
     )
 }
 
+internal fun validateExpectedUser(currentUid: String?, expectedUid: String?): String {
+    if (currentUid.isNullOrBlank()) {
+        throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+    }
+    if (expectedUid != null && currentUid != expectedUid) {
+        throw CancellationException("Active account changed; aborting stale user operation.")
+    }
+    return currentUid
+}
+
 /**
  * Manages authenticated per-user Firestore cloud backup & sync under /users/{uid}/...
  * Uses the provisioned named database ID (never parameterless Firebase.firestore).
+ * When [expectedUserId] is provided, any account switch cancels stale in-flight operations.
  */
-class FirestoreCloudRepository(private val db: FirebaseFirestore) {
+class FirestoreCloudRepository(
+    private val db: FirebaseFirestore,
+    private val expectedUserId: String? = null
+) {
 
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        expectedUserId = null
     )
 
     private val auth = Firebase.auth
 
     private fun requireUserId(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
+        validateExpectedUser(auth.currentUser?.uid, expectedUserId)
 
     private fun userDoc(uid: String) = db.collection("users").document(uid)
 
@@ -496,14 +510,17 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
             // 1. Categories first (so Room FK constraints are satisfied on expense pull)
             currentPath = "users/$uid/categories"
             try {
+                requireUserId()
                 val remoteCategories = userDoc(uid).collection("categories").get().await()
                     .toObjects(CategoryCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .map { it.toEntity() }
+                requireUserId()
                 val remoteCatById = remoteCategories.associateBy { it.id }
                 val localCategories = ledgerRepository.allCategories.first()
                 val localCatById = localCategories.associateBy { it.id }
 
                 remoteCategories.forEach { remoteCat ->
+                    requireUserId()
                     val local = localCatById[remoteCat.id]
                     val differs = local != null && (
                         remoteCat.name != local.name ||
@@ -546,14 +563,17 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
             // 2. Expenses (latest updatedAtEpochMillis wins)
             currentPath = "users/$uid/expenses"
             try {
+                requireUserId()
                 val remoteExpenses = userDoc(uid).collection("expenses").get().await()
                     .toObjects(ExpenseCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .map { it.toEntity() }
+                requireUserId()
                 val localExpenses = ledgerRepository.allExpenses.first()
                 val localById = localExpenses.associateBy { it.id }
                 val remoteById = remoteExpenses.associateBy { it.id }
 
                 remoteExpenses.forEach { remote ->
+                    requireUserId()
                     val local = localById[remote.id]
                     if (local == null || remote.updatedAtEpochMillis > local.updatedAtEpochMillis) {
                         try {
@@ -584,9 +604,11 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
             // 3. Budgets (reconcile by both document ID and logical (year, month, categoryId) slot)
             currentPath = "users/$uid/budgets"
             try {
+                requireUserId()
                 val remoteBudgets = userDoc(uid).collection("budgets").get().await()
                     .toObjects(BudgetCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .map { it.toEntity() }
+                requireUserId()
                 val localBudgets = ledgerRepository.allBudgets.first()
                 val localBudById = localBudgets.associateBy { it.id }
                 val remoteBudById = remoteBudgets.associateBy { it.id }
@@ -598,6 +620,7 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
                     .mapValues { (_, list) -> list.maxWith(compareBy<BudgetEntity> { it.updatedAt }.thenBy { it.id }) }
 
                 remoteBudgets.forEach { remote ->
+                    requireUserId()
                     val slot = Triple(remote.year, remote.month, remote.categoryId)
                     val remoteSlotWinner = remoteNewestBySlot[slot]
                     if (remoteSlotWinner != null && remoteSlotWinner.id != remote.id) return@forEach
@@ -642,14 +665,17 @@ class FirestoreCloudRepository(private val db: FirebaseFirestore) {
             // 4. Templates
             currentPath = "users/$uid/templates"
             try {
+                requireUserId()
                 val remoteTemplates = userDoc(uid).collection("templates").get().await()
                     .toObjects(TemplateCloudDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                     .map { it.toEntity() }
+                requireUserId()
                 val localTemplates = ledgerRepository.allTemplates.first()
                 val localTplById = localTemplates.associateBy { it.id }
                 val remoteTplById = remoteTemplates.associateBy { it.id }
 
                 remoteTemplates.forEach { remote ->
+                    requireUserId()
                     val local = localTplById[remote.id]
                     if (local == null || remote.updatedAt > local.updatedAt) {
                         try {

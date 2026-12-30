@@ -93,7 +93,24 @@ class LedgerViewModel(
 ) : ViewModel() {
 
     private val isFullSyncRunning = AtomicBoolean(false)
-    private val pendingExpenseCloudDeletes = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+    private val pendingExpenseCloudOps = ConcurrentHashMap<String, CompletableDeferred<Unit>>()
+
+    private fun reserveExpenseCloudSlot(expenseId: String): Pair<CompletableDeferred<Unit>?, CompletableDeferred<Unit>> {
+        val current = CompletableDeferred<Unit>()
+        val previous = pendingExpenseCloudOps.put(expenseId, current)
+        return previous to current
+    }
+
+    private suspend fun <T> withExpenseCloudSlot(expenseId: String, block: suspend () -> T): T {
+        val (previous, current) = reserveExpenseCloudSlot(expenseId)
+        return try {
+            previous?.await()
+            block()
+        } finally {
+            current.complete(Unit)
+            pendingExpenseCloudOps.remove(expenseId, current)
+        }
+    }
 
     private var alertNotifier: BudgetAlertNotifier? = null
 
@@ -553,7 +570,11 @@ class LedgerViewModel(
             val status = executeCloudWrite(
                 localSavedMessage = if (isEdit) "Expense updated" else "Expense saved",
                 actionLabel = "expense"
-            ) { cloud -> cloud.upsertExpense(saved, isUpdate = isEdit) }
+            ) { cloud ->
+                withExpenseCloudSlot(saved.id) {
+                    cloud.upsertExpense(saved, isUpdate = isEdit)
+                }
+            }
             emitMessage(status, isError = status.contains("failed", ignoreCase = true))
         }
     }
@@ -595,7 +616,9 @@ class LedgerViewModel(
                 localSavedMessage = baseLabel,
                 actionLabel = if (template != null) "expense & template" else "expense"
             ) { cloud ->
-                val expRes = cloud.upsertExpense(savedExpense, isUpdate = false)
+                val expRes = withExpenseCloudSlot(savedExpense.id) {
+                    cloud.upsertExpense(savedExpense, isUpdate = false)
+                }
                 val tplRes = if (template != null) {
                     cloud.upsertTemplate(template, isUpdate = templateExistedBefore)
                 } else {
@@ -630,14 +653,8 @@ class LedgerViewModel(
                     localSavedMessage = "Deleted locally",
                     actionLabel = "expense delete"
                 ) { cloud ->
-                    val deleteDone = CompletableDeferred<Unit>()
-                    val previous = pendingExpenseCloudDeletes.put(expense.id, deleteDone)
-                    try {
-                        previous?.await()
+                    withExpenseCloudSlot(expense.id) {
                         cloud.deleteExpense(expense.id)
-                    } finally {
-                        deleteDone.complete(Unit)
-                        pendingExpenseCloudDeletes.remove(expense.id, deleteDone)
                     }
                 }
                 if (status.contains("failed", ignoreCase = true)) {
@@ -664,9 +681,10 @@ class LedgerViewModel(
                 localSavedMessage = "Expense restored",
                 actionLabel = "expense restore"
             ) { cloud ->
-                // Serialize behind any in-flight cloud delete for this ID so Undo never races server deletion.
-                pendingExpenseCloudDeletes[saved.id]?.await()
-                cloud.upsertExpense(saved, isUpdate = false)
+                // Serialize behind any in-flight cloud op for this ID so Undo never races server deletion.
+                withExpenseCloudSlot(saved.id) {
+                    cloud.upsertExpense(saved, isUpdate = false)
+                }
             }
             emitMessage(status, isError = status.contains("failed", ignoreCase = true))
         }
@@ -715,6 +733,7 @@ class LedgerViewModel(
             _activeLoggingTemplateId.value = null
             onResult(true, null)
 
+            val cloudSlot = if (cloudRepository != null) reserveExpenseCloudSlot(saved.id) else null
             val amountLabel = MoneyUtils.formatInr(saved.amountPaise, includeDecimals = false)
             _snackbarEvents.emit(
                 LedgerSnackbarEvent(
@@ -724,23 +743,25 @@ class LedgerViewModel(
                 )
             )
 
-            // Sync asynchronously so the Undo snackbar appears instantaneously.
-            cloudRepository?.let { cloud ->
-                val result = try {
-                    cloud.upsertExpense(saved, isUpdate = false)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
-                }
-                result.onSuccess {
-                    _cloudSyncState.value = CloudSyncState.Synced("expense synced")
-                    recordCloudWrite("quick-log synced OK")
-                }.onFailure { err ->
-                    val reason = friendlyError(err)
-                    _cloudSyncState.value = CloudSyncState.Error(reason)
-                    recordCloudWrite("quick-log failed: $reason")
-                    emitMessage("Saved locally · cloud sync failed: $reason", isError = true)
+            // Sync asynchronously via executeCloudWrite so Undo snackbar is immediate and offline writes never hang.
+            if (cloudRepository != null && cloudSlot != null) {
+                val (prevOp, currentOp) = cloudSlot
+                viewModelScope.launch {
+                    val status = executeCloudWrite(
+                        localSavedMessage = "Saved locally",
+                        actionLabel = "quick-log expense"
+                    ) { cloud ->
+                        try {
+                            prevOp?.await()
+                            cloud.upsertExpense(saved, isUpdate = false)
+                        } finally {
+                            currentOp.complete(Unit)
+                            pendingExpenseCloudOps.remove(saved.id, currentOp)
+                        }
+                    }
+                    if (status.contains("failed", ignoreCase = true)) {
+                        emitMessage(status, isError = true)
+                    }
                 }
             }
         }
@@ -767,14 +788,8 @@ class LedgerViewModel(
                     localSavedMessage = "Undone $label",
                     actionLabel = "undo delete"
                 ) { cloud ->
-                    val deleteDone = CompletableDeferred<Unit>()
-                    val previous = pendingExpenseCloudDeletes.put(expense.id, deleteDone)
-                    try {
-                        previous?.await()
+                    withExpenseCloudSlot(expense.id) {
                         cloud.deleteExpense(expense.id)
-                    } finally {
-                        deleteDone.complete(Unit)
-                        pendingExpenseCloudDeletes.remove(expense.id, deleteDone)
                     }
                 }
                 emitMessage(status, isError = status.contains("failed", ignoreCase = true))

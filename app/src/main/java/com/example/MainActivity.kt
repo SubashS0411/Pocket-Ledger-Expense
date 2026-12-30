@@ -156,11 +156,6 @@ class MainActivity : ComponentActivity() {
         val prefsManager = PreferencesManager(applicationContext)
         val databaseId = applicationContext.getString(R.string.firestore_database_id)
         val firebaseInitialized = FirebaseApp.getApps(applicationContext).isNotEmpty()
-        val cloudRepository = if (firebaseInitialized) {
-            FirestoreCloudRepository(FirebaseFirestore.getInstance(databaseId))
-        } else {
-            null
-        }
 
         setContent {
             val themeMode by prefsManager.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.SYSTEM)
@@ -172,7 +167,7 @@ class MainActivity : ComponentActivity() {
             }
 
             PocketLedgerTheme(themeMode = themeMode) {
-                if (!firebaseInitialized || cloudRepository == null) {
+                if (!firebaseInitialized) {
                     SideEffect {
                         enableEdgeToEdge(
                             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -238,6 +233,10 @@ class MainActivity : ComponentActivity() {
                             val userDb = PocketLedgerDatabase.getInstance(applicationContext, dbName)
                             val repository = LedgerRepository(userDb)
                             val backupRepository = BackupRepository(userDb)
+                            val userCloudRepository = FirestoreCloudRepository(
+                                db = FirebaseFirestore.getInstance(databaseId),
+                                expectedUserId = uid
+                            )
                             object : ViewModelProvider.Factory {
                                 @Suppress("UNCHECKED_CAST")
                                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -245,7 +244,7 @@ class MainActivity : ComponentActivity() {
                                         repository = repository,
                                         backupRepository = backupRepository,
                                         preferencesManager = prefsManager,
-                                        cloudRepository = cloudRepository,
+                                        cloudRepository = userCloudRepository,
                                         databaseId = databaseId,
                                         userId = uid,
                                         isPrimaryOwner = isPrimaryOwner
