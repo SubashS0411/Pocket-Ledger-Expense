@@ -1,10 +1,17 @@
 package com.example
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.ExpenseEntity
@@ -15,6 +22,8 @@ import com.example.domain.LedgerAnalyticsCalculator
 import com.example.domain.YearMonthKey
 import com.example.ui.screens.AddEditExpenseScreen
 import com.example.ui.screens.BudgetScreen
+import com.example.ui.screens.BusTravelScreen
+import com.example.ui.screens.FoodEntryScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.ReportsScreen
@@ -22,7 +31,6 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.PocketLedgerTheme
 import com.example.ui.viewmodel.CloudSyncState
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -33,10 +41,11 @@ import java.util.Calendar
 import java.util.TimeZone
 
 /**
- * Automated Jetpack Compose UI verification suite executed on Robolectric SDK 36.
+ * Automated Jetpack Compose UI verification suite executed on Robolectric SDK 36
+ * at a standard Android phone viewport (411x915dp, xxhdpi).
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36])
+@Config(sdk = [36], qualifiers = "w411dp-h915dp-xxhdpi")
 class ComposeUiQaTest {
 
     @get:Rule
@@ -44,6 +53,7 @@ class ComposeUiQaTest {
 
     private val ist = TimeZone.getTimeZone("Asia/Kolkata")
     private val catsById = DefaultCategories.all.associateBy { it.id }
+    private val verticalScrollable = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
 
     private fun istMillis(year: Int, month: Int, day: Int, hour: Int = 12, minute: Int = 0): Long =
         Calendar.getInstance(ist).apply {
@@ -91,8 +101,9 @@ class ComposeUiQaTest {
             }
         }
 
-        composeRule.onNodeWithTag("home_today_total").assertIsDisplayed()
-        composeRule.onNodeWithText("₹55.00").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_today_total").assertIsDisplayed().assertTextEquals("₹55.00")
+        composeRule.onNodeWithTag("home_week_total").assertIsDisplayed().assertTextEquals("₹55.00")
+        composeRule.onNodeWithTag("home_month_total").assertIsDisplayed().assertTextEquals("₹55.00")
         composeRule.onNodeWithText("TODAY'S SPENDING · 3 TXNS").assertIsDisplayed()
         composeRule.onNodeWithText("Pending sync", substring = true).assertIsDisplayed()
     }
@@ -119,8 +130,12 @@ class ComposeUiQaTest {
                 )
             }
         }
-        composeRule.onNodeWithText("₹0.00").assertIsDisplayed()
+        composeRule.onNodeWithTag("home_today_total").assertIsDisplayed().assertTextEquals("₹0.00")
+        composeRule.onNodeWithTag("home_week_total").assertIsDisplayed().assertTextEquals("₹0.00")
+        composeRule.onNodeWithTag("home_month_total").assertIsDisplayed().assertTextEquals("₹0.00")
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasText("No expenses yet"))
         composeRule.onNodeWithText("No expenses yet").assertIsDisplayed()
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("empty_add_expense_button"))
         composeRule.onNodeWithTag("empty_add_expense_button").assertIsDisplayed()
     }
 
@@ -140,16 +155,69 @@ class ComposeUiQaTest {
         }
 
         // Invalid empty save
-        composeRule.onNodeWithTag("save_expense_button").performClick()
+        composeRule.onNodeWithTag("save_expense_button").performScrollTo().performClick()
         assertNull(savedExpense)
-        composeRule.onNodeWithTag("save_expense_error_banner").assertIsDisplayed()
+        composeRule.onNodeWithTag("save_expense_error_banner").performScrollTo().assertIsDisplayed()
 
         // Valid ₹15 save
-        composeRule.onNodeWithTag("expense_amount_input").performTextInput("15")
-        composeRule.onNodeWithTag("save_expense_button").performClick()
-        assertNotNull(savedExpense)
-        assertEquals(1500L, savedExpense!!.amountPaise)
-        assertEquals("Cash", savedExpense!!.paymentMethod)
+        composeRule.onNodeWithTag("expense_amount_input").performScrollTo().performTextInput("15")
+        composeRule.onNodeWithTag("save_expense_button").performScrollTo().performClick()
+        val saved = requireNotNull(savedExpense)
+        assertEquals(1500L, saved.amountPaise)
+        assertEquals("Cash", saved.paymentMethod)
+    }
+
+    @Test
+    fun `bus travel screen applies preset and saves morning bus journey`() {
+        var savedBus: ExpenseEntity? = null
+        composeRule.setContent {
+            PocketLedgerTheme {
+                BusTravelScreen(
+                    categories = DefaultCategories.all,
+                    templates = emptyList(),
+                    onSave = { entity, _ -> savedBus = entity },
+                    onNavigateBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("bus_type_${DefaultCategories.MORNING_BUS}").performClick()
+        composeRule.onNodeWithTag("bus_preset_0").performClick()
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("bus_amount_input"))
+        composeRule.onNodeWithTag("bus_amount_input").performTextInput("15")
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("bus_save_button"))
+        composeRule.onNodeWithTag("bus_save_button").performClick()
+        val saved = requireNotNull(savedBus)
+        assertEquals(1500L, saved.amountPaise)
+        assertEquals(DefaultCategories.TRANSPORT, saved.categoryId)
+        assertEquals(DefaultCategories.MORNING_BUS, saved.subcategoryId)
+        assertEquals("Home", saved.startingLocation)
+        assertEquals("College", saved.destination)
+    }
+
+    @Test
+    fun `food entry screen saves quick breakfast without requiring description`() {
+        var savedFood: ExpenseEntity? = null
+        composeRule.setContent {
+            PocketLedgerTheme {
+                FoodEntryScreen(
+                    categories = DefaultCategories.all,
+                    onSave = { entity, _ -> savedFood = entity },
+                    onNavigateBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("food_meal_${DefaultCategories.BREAKFAST}").performClick()
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("food_amount_input"))
+        composeRule.onNodeWithTag("food_amount_input").performTextInput("30")
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("food_save_button"))
+        composeRule.onNodeWithTag("food_save_button").performClick()
+        val saved = requireNotNull(savedFood)
+        assertEquals(3000L, saved.amountPaise)
+        assertEquals(DefaultCategories.FOOD, saved.categoryId)
+        assertEquals(DefaultCategories.BREAKFAST, saved.subcategoryId)
+        assertNull(saved.description)
     }
 
     @Test
@@ -170,12 +238,15 @@ class ComposeUiQaTest {
             }
         }
 
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("expense_row_f-brk"))
         composeRule.onNodeWithTag("expense_row_f-brk").assertIsDisplayed()
         composeRule.onNodeWithTag("expense_row_f-lun").assertIsDisplayed()
 
         // Filter Food -> Breakfast
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("history_cat_${DefaultCategories.FOOD}"))
         composeRule.onNodeWithTag("history_cat_${DefaultCategories.FOOD}").performClick()
         composeRule.onNodeWithTag("history_sub_${DefaultCategories.BREAKFAST}").performClick()
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("expense_row_f-brk"))
         composeRule.onNodeWithTag("expense_row_f-brk").assertIsDisplayed()
         composeRule.onNodeWithTag("expense_row_f-lun").assertDoesNotExist()
     }
@@ -261,6 +332,7 @@ class ComposeUiQaTest {
             }
         }
         composeRule.onNodeWithText("Pending offline: expense queued offline").assertIsDisplayed()
+        composeRule.onNode(verticalScrollable).performScrollToNode(hasTestTag("default_payment_cash"))
         composeRule.onNodeWithTag("default_payment_cash").performClick()
         assertEquals("Cash", chosenPayment)
     }

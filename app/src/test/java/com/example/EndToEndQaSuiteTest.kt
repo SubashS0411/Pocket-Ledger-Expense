@@ -336,7 +336,7 @@ class EndToEndQaSuiteTest {
             ExpenseEntity("p1", 30_000L, DefaultCategories.PERSONAL, DefaultCategories.SHOPPING, now, ist.id, now, now) // ₹300 (150%)
         )
         val summary = BudgetDashboardCalculator.buildSummary(expenses, DefaultCategories.all, budgets, dec, now, ist)
-        val overall = summary.overallStatus!!
+        val overall = requireNotNull(summary.overallStatus)
         assertEquals(245_000L, overall.status.spentPaise) // ₹2,450
         assertEquals(155_000L, overall.status.remainingPaise) // ₹1,550
         assertEquals(61.25f, overall.status.utilizationPercent, 0.01f)
@@ -351,9 +351,10 @@ class EndToEndQaSuiteTest {
 
         // Historical November budget isolated cleanly
         val novSummary = BudgetDashboardCalculator.buildSummary(expenses, DefaultCategories.all, budgets, YearMonthKey(2026, 11), now, ist)
-        assertEquals(350_000L, novSummary.overallStatus!!.status.budget.budgetAmountPaise)
+        val novOverall = requireNotNull(novSummary.overallStatus)
+        assertEquals(350_000L, novOverall.status.budget.budgetAmountPaise)
         assertEquals(0L, novSummary.totalSpentPaise)
-        assertEquals(350_000L, novSummary.overallStatus!!.status.remainingPaise)
+        assertEquals(350_000L, novOverall.status.remainingPaise)
     }
 
     @Test
